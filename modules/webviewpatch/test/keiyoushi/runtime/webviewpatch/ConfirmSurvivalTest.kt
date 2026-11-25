@@ -3,6 +3,8 @@ package keiyoushi.runtime.webviewpatch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * [confirmSurvival], which promotes an applied patch to OK: with no run it promotes before [Entry.apply]
  * returns (else the build stays unconfirmed and later launches blocklist it), and with a run it promotes
- * once the run ends.
+ * once the run ends, never on the thread that completed the run.
  */
 class ConfirmSurvivalTest {
 
@@ -41,7 +43,7 @@ class ConfirmSurvivalTest {
     }
 
     @Test
-    fun `with a run, the patch is promoted only after the run ends`() {
+    fun `with a run, the patch is promoted only after the run ends, off the completing thread`() {
         val p = Pending()
         val run = Job()
         runBlocking { confirmSurvival(run, { p.set }, p::promote) }
@@ -50,6 +52,8 @@ class ConfirmSurvivalTest {
         run.complete()
         assertTrue("promoted after the run ended", p.done.await(5, TimeUnit.SECONDS))
         assertEquals(1, p.promotions.get())
+        assertNotNull(p.thread.get())
+        assertNotEquals("the store write never runs on the thread that ended the run", Thread.currentThread(), p.thread.get())
     }
 
     @Test
