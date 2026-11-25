@@ -3,9 +3,11 @@ package keiyoushi.runtime.webviewpatch
 import android.content.Context
 import keiyoushi.lib.webviewpatch.WebViewPatches
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The Keiyoushi Runtime's implementation of [WebViewPatches]. It owns the one copy of the patch machinery in
@@ -51,16 +53,10 @@ object Entry : WebViewPatches {
             }
         }
 
-        // Promote the patch to OK once a run that held the patched process survives it. markRunSurvived takes
-        // the pending record atomically, so several runs ending all call it but only one promotes.
-        if (status == "applied" && XrwStripper.hasPendingSurvival()) {
-            runJob?.invokeOnCompletion { promoteIfPending(app) }
+        if (status == "applied") {
+            confirmSurvival(runJob, XrwStripper::hasPendingSurvival) { XrwStripper.markRunSurvived(app) }
         }
         return status
-    }
-
-    private fun promoteIfPending(app: Context) {
-        if (XrwStripper.hasPendingSurvival()) XrwStripper.markRunSurvived(app)
     }
 
     // Constructing a WebView maps the provider's native library into this process. The run loads nothing and
@@ -70,6 +66,23 @@ object Entry : WebViewPatches {
     }
 
     private fun failedStatus(t: Throwable): String = "failed:${t.message ?: t.javaClass.simpleName}"
+}
+
+/**
+ * Promotes a patch awaiting survival ([pending]) to OK through [promote]. With a [runJob], it promotes once
+ * that run ends. With no run, the attempt itself — the patch and the self-test's in-process WebView load —
+ * is the only run there is, so it promotes now, off the main thread; otherwise the build would stay
+ * unconfirmed, and every later launch would count the clean exit as a crash until a good build is
+ * blocklisted. [promote] takes the pending record atomically, so several callers may race here but only
+ * one promotes.
+ */
+internal suspend fun confirmSurvival(runJob: Job?, pending: () -> Boolean, promote: () -> Unit) {
+    if (!pending()) return
+    if (runJob == null) {
+        withContext(Dispatchers.IO) { if (pending()) promote() }
+    } else {
+        runJob.invokeOnCompletion { if (pending()) promote() }
+    }
 }
 
 /**
