@@ -7,6 +7,7 @@ import android.os.Build
 import android.util.Log
 import androidx.annotation.ChecksSdkIntAtLeast
 import keiyoushi.lib.runtime.RuntimeHost
+import kotlinx.coroutines.sync.Mutex
 import java.io.Closeable
 import kotlin.time.Clock
 
@@ -202,6 +203,7 @@ internal object RuntimeSharedState : SharedState {
 
     private const val PREFIX = "webviewpatch."
     private const val LOCK = PREFIX + "lock"
+    private const val APPLY_LOCK = PREFIX + "applylock"
     private const val LAST_STATUS = PREFIX + "laststatus"
     private const val APPLIED_ADDR = PREFIX + "applied.addr"
     private const val APPLIED_PATCH = PREFIX + "applied.patch"
@@ -214,6 +216,15 @@ internal object RuntimeSharedState : SharedState {
     // a plain Object the old runtime created is still a valid monitor the new runtime synchronises on.
     // computeIfAbsent is atomic on the ConcurrentHashMap, so every caller gets the one lock.
     override val lock: Any get() = state.computeIfAbsent(LOCK) { Any() }
+
+    /**
+     * The one requested-with apply in flight in the process, across every runtime version loaded in it. Each
+     * version brings its own `Entry`, so a lock held there would let a second version walk into the first one's
+     * patch-to-verdict window: find the patch live, adopt it and report `"applied"` (and promote it) before the
+     * first's self-test has a verdict, then see it reverted and blocklisted. Kept in the shared state like
+     * [lock]; [Mutex] is an app-loaded class (coroutines are provided by the app), so every version can use it.
+     */
+    val applyLock: Mutex get() = state.computeIfAbsent(APPLY_LOCK) { Mutex() } as Mutex
 
     private fun str(key: String): String? = state[key] as? String
 

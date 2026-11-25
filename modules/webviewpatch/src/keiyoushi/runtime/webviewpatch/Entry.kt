@@ -24,9 +24,6 @@ object Entry : WebViewPatches {
 
     private const val REQUESTED_WITH = "requested-with"
 
-    // One requested-with apply runs at a time in this process.
-    private val applyLock = Mutex()
-
     override suspend fun apply(id: String, context: Context, runJob: Job?): String {
         if (id != REQUESTED_WITH) return "unknown"
         val app = context.applicationContext
@@ -42,7 +39,7 @@ object Entry : WebViewPatches {
     private suspend fun applyRequestedWith(app: Context, runJob: Job?): String {
         XrwStripper.hostUnsupportedReason()?.let { return "unsupported:$it" }
 
-        val status = singleFlightApply(applyLock, { XrwStripper.stripped() }) {
+        val status = singleFlightApply(RuntimeSharedState.applyLock, { XrwStripper.stripped() }) {
             warmWebViewLibrary(app)
             XrwStripper.patchProcess(app)
             // stripped() reads the live bytes and is authoritative; lastStatus only supplies the failure detail.
