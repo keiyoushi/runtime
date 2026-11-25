@@ -38,6 +38,9 @@ internal object NativeMemory {
 
     private val WHITESPACE = Regex("""\s+""")
 
+    // Index of the sharing flag in a maps line's permissions (`r-xp`): 'p' private, 's' shared.
+    private const val PERMS_SHARING = 3
+
     /**
      * Finds the mapped WebView library. Scans `/proc/self/maps` for the mappings backed by a WebView
      * library file (a standalone `.so`, or an apk with the `.so` embedded), and for each such file reads
@@ -52,26 +55,32 @@ internal object NativeMemory {
      */
     fun findWebViewLib(): MappedLib? = try {
         // Read through a stream, not RandomAccessFile: /proc files report size 0 and RandomAccessFile reads nothing.
-        val maps = File("/proc/self/maps").bufferedReader().useLines { it.toList() }
-            .mapNotNull(::parseMapLine)
+        val byFile = webViewLibMappings(File("/proc/self/maps").bufferedReader().useLines { it.toList() })
 
-        // Group the WebView-library mappings by backing file (a library can span several mappings).
-        val byFile = maps
-            .filter { m ->
-                LIB_NAMES.any { m.path.endsWith(it) } ||
-                    (m.path.endsWith(".apk") && PROVIDER_HINTS.any { m.path.contains(it, ignoreCase = true) })
-            }
-            .groupBy { it.path }
-
-        byFile.entries.firstNotNullOfOrNull { (path, mappings) ->
-            // The code library must be executable somewhere; the app's own non-code apk mappings are skipped.
-            if (mappings.none { it.perms.contains('x') }) return@firstNotNullOfOrNull null
-            resolveLib(path, mappings)
-        }
+        byFile.entries.firstNotNullOfOrNull { (path, mappings) -> resolveLib(path, mappings) }
     } catch (t: Throwable) {
         Log.e(TAG, "findWebViewLib", t)
         null
     }
+
+    /**
+     * The WebView-library mappings in [mapsLines] (`/proc/self/maps`), grouped by backing file (a library can
+     * span several mappings). Only private mappings count: the linker maps a library's segments private, while
+     * a shared one over the same file is someone's `MappedByteBuffer` — this module's own read of the WebView
+     * apk among them, which starts at the same file offset as the loaded `.so` and stays mapped after `close()`
+     * until GC. Taking it for the library would anchor the load base on the buffer: the verify read would see
+     * the file's bytes rather than the live code, and reads through that base fail once the buffer is gone.
+     * A file with no executable mapping isn't the code library (the app's own non-code apk), so it's dropped.
+     */
+    internal fun webViewLibMappings(mapsLines: List<String>): Map<String, List<MapLine>> = mapsLines
+        .mapNotNull(::parseMapLine)
+        .filter { it.perms.getOrNull(PERMS_SHARING) == 'p' }
+        .filter { m ->
+            LIB_NAMES.any { m.path.endsWith(it) } ||
+                (m.path.endsWith(".apk") && PROVIDER_HINTS.any { m.path.contains(it, ignoreCase = true) })
+        }
+        .groupBy { it.path }
+        .filterValues { mappings -> mappings.any { it.perms.contains('x') } }
 
     /**
      * Resolves a WebView library's load base from its ELF program headers. [mappings] are all of
@@ -324,7 +333,7 @@ internal object NativeMemory {
         false
     }
 
-    private data class MapLine(val start: Long, val offset: Long, val perms: String, val path: String)
+    internal data class MapLine(val start: Long, val offset: Long, val perms: String, val path: String)
 
     private fun parseMapLine(line: String): MapLine? {
         // Format: <start>-<end> <perms> <offset> <dev> <inode> <pathname>
