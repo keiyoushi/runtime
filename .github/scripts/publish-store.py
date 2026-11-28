@@ -8,7 +8,7 @@ Output, all in --out (anything else there is removed, except .git), as keiyoushi
 writes its store:
 - index.pb (gzipped): the v2 index Mihon reads; users add <repo branch>/index.pb
 - index.json: the same index as protobuf JSON, for people
-The APK downloads from the GitHub Release (apkUrl); the icon from the tagged source tree (iconUrl).
+The APK downloads from the GitHub Release (apkUrl); the icon from the tagged source tree (the extension's and the store's iconUrl).
 """
 
 import argparse
@@ -133,6 +133,7 @@ def main() -> None:
         badgeLabel=BADGE,
         signingKey=fingerprint,
         contact=index_pb2.Contact(website=WEBSITE, discord=DISCORD),
+        iconUrl=args.icon_url,
         extensionList=index_pb2.ExtensionList(extensions=[extension]),
     )
 
