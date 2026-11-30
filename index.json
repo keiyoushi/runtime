@@ -6,6 +6,7 @@
     "website": "https://github.com/keiyoushi/runtime",
     "discord": "https://discord.gg/3FbCpdKbdY"
   },
+  "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/runtime@3adb94352fac40ba07b6ff63519f523c23665e05/host/res/mipmap-xxxhdpi/ic_launcher.png",
   "extensionList": {
     "extensions": [
       {
