@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-// Upstream source: https://github.com/mihonapp/tachiyomix/blob/e4d546c/index/index.proto
+// Upstream source: https://github.com/mihonapp/tachiyomix/blob/14b7f44/index/index.proto
 //
 // Regenerate the Python bindings after editing:
 //   protoc --python_out=. --pyi_out=. index.proto
@@ -10,6 +10,7 @@ message Index {
   string badgeLabel = 2;
   string signingKey = 3;
   Contact contact = 4;
+  optional string iconUrl = 5;
   oneof extensions {
     ExtensionList extensionList = 101;
     string extensionListUrl = 102;
