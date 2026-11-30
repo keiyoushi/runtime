@@ -8,7 +8,7 @@ Output, all in --out (anything else there is removed, except .git), as keiyoushi
 writes its store:
 - index.pb (gzipped): the v2 index Mihon reads; users add <repo branch>/index.pb
 - index.json: the same index as protobuf JSON, for people
-The APK downloads from the GitHub Release (apkUrl); the icon from the tagged source tree (the extension's and the store's iconUrl).
+The APK downloads from the GitHub Release (apkUrl); the icon from the tagged source tree (iconUrl).
 """
 
 import argparse
@@ -30,6 +30,7 @@ STORE_NAME = "Keiyoushi Runtime"
 BADGE = "KEI RT"
 WEBSITE = "https://github.com/keiyoushi/runtime"
 DISCORD = "https://discord.gg/3FbCpdKbdY"
+STORE_ICON_URL = "https://keiyoushi.github.io/android-chrome-192x192.png"
 DEFAULT_ICON_URL = "https://cdn.jsdelivr.net/gh/keiyoushi/runtime@main/host/res/mipmap-xxxhdpi/ic_launcher.png"
 
 
@@ -133,7 +134,7 @@ def main() -> None:
         badgeLabel=BADGE,
         signingKey=fingerprint,
         contact=index_pb2.Contact(website=WEBSITE, discord=DISCORD),
-        iconUrl=args.icon_url,
+        iconUrl=STORE_ICON_URL,
         extensionList=index_pb2.ExtensionList(extensions=[extension]),
     )
 
