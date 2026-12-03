@@ -4,7 +4,9 @@ plugins {
 
 runtimeModule {
     name = "webviewpatch"
-    api = 1
+    // api 2 adds WebViewPatches.applyAll (the typed batch contract); minApi 1 keeps serving api-1 extensions,
+    // which call only apply(id).
+    api = 2
     minApi = 1
 }
 

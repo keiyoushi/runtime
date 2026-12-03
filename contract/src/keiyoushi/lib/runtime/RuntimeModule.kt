@@ -1,5 +1,6 @@
 package keiyoushi.lib.runtime
 
+import java.io.IOException
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -25,8 +26,9 @@ class RuntimeModule(val name: String, val api: Int) {
      * [T], implemented by the runtime. Calls go to the newest runtime loaded in this process, so the
      * result can be kept. Exceptions from the runtime reach the caller unwrapped.
      *
-     * @throws RuntimeUnavailableException when the runtime is missing, too old, or no longer serves
-     *   [api]: here, or on a later call if the runtime changes
+     * @throws IOException when the runtime is missing, too old, or no longer serves
+     *   [api]: here, or on a later call if the runtime changes. Its message names what to do; the
+     *   app's error screen shows it verbatim.
      */
     inline fun <reified T : RuntimeContract> bind(): T = bind(T::class.java)
 
@@ -38,11 +40,12 @@ class RuntimeModule(val name: String, val api: Int) {
 
     /**
      * The error for a [feature] of this module that the installed runtime doesn't know yet, such
-     * as a catalog entry a contract function reported back as unknown.
+     * as a catalog entry a contract function reported back as unknown. Its message names what to
+     * do; the app's error screen shows it verbatim.
      */
-    fun needsUpdate(feature: String): RuntimeUnavailableException {
+    fun needsUpdate(feature: String): IOException {
         val installed = Registration.current()?.get(Registration.VERSION_NAME) ?: "none"
-        return RuntimeUnavailableException("Update Keiyoushi Runtime (installed $installed; this source needs $name: $feature).")
+        return IOException("Update Keiyoushi Runtime (installed $installed; this source needs $name: $feature).")
     }
 
     private fun newProxy(contract: Class<*>): Any {
@@ -69,19 +72,19 @@ class RuntimeModule(val name: String, val api: Int) {
 
     private fun resolve(): Resolved {
         val registration = Registration.current()
-            ?: throw RuntimeUnavailableException("Keiyoushi Runtime isn't installed or didn't load. Install it from https://keiyoushi.github.io/runtime")
+            ?: throw IOException("Keiyoushi Runtime isn't installed or didn't load. Install it from https://keiyoushi.github.io/runtime")
         resolved?.takeIf { it.registration === registration }?.let { return it }
 
         val served = registration.module(Registration.APIS) as? Int
         val entry = registration.module(Registration.ENTRIES)
         if (served == null || served < api || entry == null) {
-            throw RuntimeUnavailableException(
+            throw IOException(
                 "Update Keiyoushi Runtime (installed ${registration.versionName}; this source needs $name $api).",
             )
         }
         val minApi = registration.module(Registration.MIN_APIS) as? Int ?: 1
         if (api < minApi) {
-            throw RuntimeUnavailableException(
+            throw IOException(
                 "Update this extension: Keiyoushi Runtime ${registration.versionName} no longer serves $name $api.",
             )
         }
@@ -118,7 +121,7 @@ class RuntimeModule(val name: String, val api: Int) {
                 check(bundled == null) {
                     "$where uses ${bundled!!.name}, which each extension bundles separately; use a type the app loads"
                 }
-                throw RuntimeUnavailableException(
+                throw IOException(
                     "Keiyoushi Runtime ${registration.versionName} doesn't match this extension. Update both.",
                 )
             }

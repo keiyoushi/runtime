@@ -2,13 +2,13 @@ package keiyoushi.runtime.host
 
 import keiyoushi.lib.runtime.RuntimeContract
 import keiyoushi.lib.runtime.RuntimeModule
-import keiyoushi.lib.runtime.RuntimeUnavailableException
 import keiyoushi.runtime.BuildConfig
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 
 /** The registry generated from the modules reaches the process registration intact */
 class RuntimeFactoryTest {
@@ -53,10 +53,10 @@ class RuntimeFactoryTest {
 
         assertEquals("fake:x", RuntimeModule("fake", 1).bind<Fake>().greet("x"))
         assertEquals("fake:x", RuntimeModule("fake", 2).bind<Fake>().greet("x"))
-        assertThrows(RuntimeUnavailableException::class.java) { RuntimeModule("fake", 2).bind<Other>() }
+        assertThrows(IOException::class.java) { RuntimeModule("fake", 2).bind<Other>() }
         assertEquals(
             "Update Keiyoushi Runtime (installed ${BuildConfig.VERSION_NAME}; this source needs fake 3).",
-            assertThrows(RuntimeUnavailableException::class.java) { RuntimeModule("fake", 3).bind<Fake>() }.message,
+            assertThrows(IOException::class.java) { RuntimeModule("fake", 3).bind<Fake>() }.message,
         )
     }
 
