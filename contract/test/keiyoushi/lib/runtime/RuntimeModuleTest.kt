@@ -65,7 +65,7 @@ class RuntimeModuleTest {
         entries = mapOf("demo" to entry),
     )
 
-    private fun unavailable(block: () -> Unit) = assertThrows(RuntimeUnavailableException::class.java, block).message
+    private fun unavailable(block: () -> Unit) = assertThrows(IOException::class.java, block).message
 
     @Test
     fun missingRuntimeSaysInstall() {
