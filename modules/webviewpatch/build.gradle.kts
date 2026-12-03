@@ -18,7 +18,17 @@ android {
         // the test JVM (never forward a blank) so those tests skip; the builds (real WebView `.so`s, ~150 MB
         // each) are never committed.
         unitTests.all { test ->
-            listOf("xrw.webview-builds", "xrw.official-libs").forEach { prop ->
+            listOf(
+                "xrw.webview-builds",
+                "xrw.official-libs",
+                // The native-web-apis CommandLine locator's corpus matrix: a dir of <build>/classes*.dex (or
+                // <build>/wv.apk). Unset in a normal build, so CommandLineLocatorTest's corpus tests skip.
+                "nativewebapis.webview-dex",
+                "nativewebapis.webview-apks",
+                // The native-web-apis feature-name drift matrix: a dir of <build>/*.so. Unset in a normal build,
+                // so FeatureNameDriftTest skips. The daily job points it at the verified official-channel libs.
+                "nativewebapis.webview-libs",
+            ).forEach { prop ->
                 System.getProperty(prop)?.takeIf { it.isNotBlank() }?.let { test.systemProperty(prop, it) }
             }
             // Surface the official-channel check's per-row log (OfficialCheckTest: channel, version,

@@ -1,12 +1,14 @@
 name: WebView official channel check
 
-# Runs the webviewpatch locator against the current Google-signed Android System WebView of the Stable,
+# Runs the webviewpatch locators against the current Google-signed Android System WebView of the Stable,
 # Beta and Canary channels, as an early warning that a new WebView may stop patching. The builds come from
 # the private repo hazptr/webview-builds (kept current by a maintainer's fetcher, straight from Google Play,
 # fully apksigner-verified there); this job reads them with a fine-grained, Contents:Read-only token and
-# verifies each asset's SHA-256 against the manifest. A failure means a verified official build was fetched
-# and the locator did not find the X-Requested-With adder in it. Without the token (fork PRs, or not yet
-# configured) the job skips with a notice and passes. See CONTRIBUTING.md.
+# verifies each asset's SHA-256 against the manifest. It gates both patches: XRW (the X-Requested-With adder
+# in each libwebviewchromium.so) and native-web-apis (the CommandLine class located in each APK's dex with
+# SupportLibReflectionUtil still present, and every --enable-blink-features name still in the .so). A failure
+# means a verified official build was fetched and a patch no longer applies to it. Without the token (fork
+# PRs, or not yet configured) the job skips with a notice and passes. See CONTRIBUTING.md.
 
 on:
   schedule:
@@ -26,7 +28,7 @@ concurrency:
 
 jobs:
   check:
-    name: Locate the adder in the official channels
+    name: Check the patches against the official channels
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -54,7 +56,7 @@ jobs:
       # The private-builds token is passed to this one step only. The assets live on GitHub's own release
       # storage (same network as the runner), so each run re-downloads the current builds; no cache. The
       # script skips with a notice (job passes) when the secret is absent, as on fork PRs.
-      - name: Fetch, verify and locate the adder
+      - name: Fetch, verify and check both patches
         env:
           WEBVIEW_BUILDS_TOKEN: ${{ secrets.WEBVIEW_BUILDS_TOKEN }}
         run: |

@@ -13,12 +13,14 @@ import kotlinx.coroutines.sync.withLock
  * by id:
  *  - `"requested-with"` — drops WebView's `X-Requested-With` header by an in-process native patch ([XrwStripper]
  *    over [XrwStripEngine]).
+ *  - `"native-web-apis"` — turns WebView's switched-off Blink web APIs back on, native, by appending
+ *    `--enable-blink-features` to the app process's `CommandLine` ([NativeWebApis]).
  *
  * It owns the one copy of the patch machinery in the process; extensions reach it through the thin
- * `lib:webviewpatch` shim. Each patch records that it is applied in process-wide shared state
- * ([RuntimeSharedState] for `requested-with`), so a later caller — or a newer runtime version loaded
- * mid-session — reads that the patch is already live and returns without writing again. An unknown id returns
- * `"unknown"` and never throws.
+ * `lib:webviewpatch` shim. Each patch records that it is applied in process-wide shared state ([RuntimeSharedState]
+ * for `requested-with`, [RuntimeHost.state][keiyoushi.lib.runtime.RuntimeHost] for `native-web-apis`), so a later
+ * caller — or a newer runtime version loaded mid-session — reads that the patch is already live and returns
+ * without writing again. An unknown id returns `"unknown"` and never throws.
  *
  * [apply] applies one patch; [applyAll] applies several in one call and version-checks each against the catalog
  * ([PATCH_VERSIONS]). Both return only once every patch has applied and self-tested, so a caller can hold every
@@ -28,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 object Entry : WebViewPatches {
 
     private const val REQUESTED_WITH = "requested-with"
+    private const val NATIVE_WEB_APIS = "native-web-apis"
 
     /**
      * The catalog version of each patch this runtime serves. [applyAll] reports `"outdated:<version>"` for a
@@ -36,13 +39,16 @@ object Entry : WebViewPatches {
      */
     private val PATCH_VERSIONS = mapOf(
         REQUESTED_WITH to 1,
+        NATIVE_WEB_APIS to 1,
     )
 
     /**
-     * The order several patches apply in when requested together — not requests' order. An id not listed keeps
+     * The order several patches apply in when requested together — not requests' order. `native-web-apis` must
+     * append its command-line switch before any WebView renderer launches, and `requested-with`'s self-test
+     * warms a throwaway WebView (which can launch one), so `native-web-apis` goes first. An id not listed keeps
      * its position after the listed ones. The returned map is keyed by id, so this order isn't caller-visible.
      */
-    private val APPLY_ORDER = listOf(REQUESTED_WITH)
+    private val APPLY_ORDER = listOf(NATIVE_WEB_APIS, REQUESTED_WITH)
 
     // One requested-with apply runs at a time in this process.
     private val applyLock = Mutex()
@@ -75,6 +81,8 @@ object Entry : WebViewPatches {
             } catch (t: Throwable) {
                 failedStatus(t)
             }
+            // NativeWebApis.enable is fail-safe on its own: it only maps CancellationException out.
+            NATIVE_WEB_APIS -> NativeWebApis.enable(app)
             else -> "unknown"
         }
     }
