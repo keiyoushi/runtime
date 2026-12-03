@@ -71,6 +71,23 @@ class FileKvStoreTest {
     }
 
     @Test
+    fun `edit with clear keeps only the newly written entry`() {
+        // The native-web-apis cache write replaces any entry from an earlier WebView build, so the file holds
+        // one line rather than growing per WebView update: clear() then set() in a single edit.
+        val file = tmp.newFile("native-web-apis.properties")
+        val s = store(file)
+        s.put("commandline.100.1000", "1|WV.Af|A|a|b|d|f")
+        s.edit {
+            clear()
+            setProperty("commandline.200.2000", "1|WV.bg|B|d|a|b|c")
+        }
+        store(file).apply {
+            assertNull("the earlier build's entry is pruned", get("commandline.100.1000"))
+            assertEquals("1|WV.bg|B|d|a|b|c", get("commandline.200.2000"))
+        }
+    }
+
+    @Test
     fun `transact persists an atomic read-modify-write in one save`() {
         val file = tmp.newFile("xrw.properties")
         val s = store(file)

@@ -11,6 +11,8 @@ import kotlinx.coroutines.Job
  * `keiyoushi.runtime.webviewpatch.Entry` object implements this; extensions reach it through the `lib:webviewpatch`
  * shim rather than calling it directly. The ids are:
  *  - `"requested-with"` — stops WebView adding the `X-Requested-With` header.
+ *  - `"native-web-apis"` — turns WebView's switched-off Blink web APIs (Notifications, WebBluetooth, WebXR and
+ *    others) back on with their native implementations, for the WebView renderers launched after the call.
  *
  * It is a catalog so a later patch, or a new behaviour of an existing one, ships as a runtime-only release: a
  * new id, or a higher catalog version, needs no change to any adopting extension's build file.
@@ -18,8 +20,9 @@ import kotlinx.coroutines.Job
  * **[apply] status vocabulary.** [apply] reports a patch's outcome as a status string. A status is `"applied"`,
  * or begins with `"applied:"`, exactly when the patch is live:
  *  - `"applied"` — live for the rest of the app's run.
- *  - `"applied:<detail>"` — live, with the caveat <detail> names (`"applied:next-renderer"`: only for WebView
- *    renderers launched after the call).
+ *  - `"applied:<detail>"` — live, with the caveat <detail> names (for `"native-web-apis"`,
+ *    `"applied:next-renderer"`: a WebView renderer was already running, so the APIs reach only renderers launched
+ *    afterwards).
  *  - `"unsupported:<detail>"` — this device or WebView build isn't covered; <detail> names it. The patch did
  *    nothing.
  *  - `"failed:<detail>"` — the patch is known but could not be applied here.
