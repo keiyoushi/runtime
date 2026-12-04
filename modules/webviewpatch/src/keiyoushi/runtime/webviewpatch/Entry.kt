@@ -15,6 +15,9 @@ import kotlinx.coroutines.sync.withLock
  *    over [XrwStripEngine]).
  *  - `"native-web-apis"` — turns WebView's switched-off Blink web APIs back on, native, by appending
  *    `--enable-blink-features` to the app process's `CommandLine` ([NativeWebApis]).
+ *  - `"no-binder-drop"` — neutralises WebView's frame no-binder bad-message raise by an in-process native patch
+ *    ([NoBinderDropPatch] over [NoBinderDrop]), so a gesture-driven `navigator.share()` no longer kills the
+ *    renderer. It also gates `native-web-apis`'s `WebShare` enable (see [NoBinderDropState]).
  *
  * It owns the one copy of the patch machinery in the process; extensions reach it through the thin
  * `lib:webviewpatch` shim. Each patch records that it is applied in process-wide shared state ([RuntimeSharedState]
@@ -31,6 +34,7 @@ object Entry : WebViewPatches {
 
     private const val REQUESTED_WITH = "requested-with"
     private const val NATIVE_WEB_APIS = "native-web-apis"
+    private const val NO_BINDER_DROP = "no-binder-drop"
 
     /**
      * The catalog version of each patch this runtime serves. [applyAll] reports `"outdated:<version>"` for a
@@ -40,15 +44,19 @@ object Entry : WebViewPatches {
     private val PATCH_VERSIONS = mapOf(
         REQUESTED_WITH to 1,
         NATIVE_WEB_APIS to 1,
+        NO_BINDER_DROP to 1,
     )
 
     /**
-     * The order several patches apply in when requested together — not requests' order. `native-web-apis` must
-     * append its command-line switch before any WebView renderer launches, and `requested-with`'s self-test
-     * warms a throwaway WebView (which can launch one), so `native-web-apis` goes first. An id not listed keeps
-     * its position after the listed ones. The returned map is keyed by id, so this order isn't caller-visible.
+     * The order several patches apply in when requested together — not requests' order. `no-binder-drop` goes
+     * first: `native-web-apis` reads its applied flag ([NoBinderDropState]) to decide whether to enable
+     * `WebShare`, and it warms the provider without launching a renderer (so it does not break the timing
+     * below). `native-web-apis` must then append its command-line switch before any WebView renderer launches,
+     * and `requested-with`'s self-test warms a throwaway WebView (which can launch one), so it goes last. An id
+     * not listed keeps its position after the listed ones. The returned map is keyed by id, so this order isn't
+     * caller-visible.
      */
-    private val APPLY_ORDER = listOf(NATIVE_WEB_APIS, REQUESTED_WITH)
+    private val APPLY_ORDER = listOf(NO_BINDER_DROP, NATIVE_WEB_APIS, REQUESTED_WITH)
 
     // One requested-with apply runs at a time in this process.
     private val applyLock = Mutex()
@@ -83,6 +91,8 @@ object Entry : WebViewPatches {
             }
             // NativeWebApis.enable is fail-safe on its own: it only maps CancellationException out.
             NATIVE_WEB_APIS -> NativeWebApis.enable(app)
+            // NoBinderDropPatch.apply is fail-safe on its own too (maps CancellationException out).
+            NO_BINDER_DROP -> NoBinderDropPatch.apply(app)
             else -> "unknown"
         }
     }

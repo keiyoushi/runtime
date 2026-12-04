@@ -11,8 +11,10 @@ import java.io.File
  * `libwebviewchromium` `.so`; a name Chromium renamed or dropped would be a silent no-op at runtime, so its
  * disappearance has to fail the daily job early.
  *
- * The names come from production ([NativeWebApis.requestedFeatures], the multiprocess set, i.e. every name the
- * patch ever appends) — not a copy — so this test and the patch can never drift apart. Presence is a **tail
+ * The names come from production ([NativeWebApis.requestedFeatures] with `multiProcess` and `noBinderApplied`
+ * both true, i.e. every name the patch ever appends — the multiprocess set plus `WebShare`) — not a copy — so
+ * this test and the patch can never drift apart. `WebShare` is the one the no-binder drop unlocks, so its rename
+ * or removal would mean the patch enables a dead feature; it is checked like the rest. Presence is a **tail
  * match**: the name followed by a NUL anywhere in a string section ([Elf.findTails]). An exact `\0Name\0` match
  * would miss names the linker tail-merged into a longer literal (e.g. `Notifications`), so the tail match is the
  * one that held across the corpus (all names found in every arm build 100-158; WebView 90, which predates
@@ -37,8 +39,10 @@ class FeatureNameDriftTest {
         val builds = dir!!.listFiles { f -> f.isDirectory }?.sortedBy { it.name } ?: emptyList()
         assumeTrue("no build dirs under the libs dir", builds.isNotEmpty())
 
-        // Every feature name the patch passes to --enable-blink-features, straight from production (not a copy).
-        val features = NativeWebApis.requestedFeatures(multiProcess = true)
+        // Every feature name the patch can pass to --enable-blink-features, straight from production (not a
+        // copy): the multiprocess set plus WebShare (noBinderApplied = true, enabled once the no-binder drop is
+        // live). A renamed/removed WebShare would be a silent no-op, so it is drift-checked like the rest.
+        val features = NativeWebApis.requestedFeatures(multiProcess = true, noBinderApplied = true)
 
         val failures = mutableListOf<String>()
         var checked = 0

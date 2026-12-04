@@ -270,4 +270,22 @@ internal class Elf(private val src: ByteSource) {
      * list can leak across builds.
      */
     fun arm64Search(): Arm64AdderSearch = arm64SearchCache ?: Arm64AdderSearch(this).also { arm64SearchCache = it }
+
+    private var noBinderArm64Cache: NoBinderArm64Search? = null
+
+    /**
+     * The arm64 no-binder search over this ELF, built once and shared by the two arm64 era strategies of
+     * [NoBinderLocator]. Same instance-scoped lifetime as [arm64Search]: the registry hands every strategy
+     * the same [Elf], and the oracle test builds a fresh [Elf] per corpus `.so`, so the anchor/regime it
+     * computes cannot leak across builds.
+     */
+    fun noBinderArm64(): NoBinderArm64Search = noBinderArm64Cache ?: NoBinderArm64Search(this).also { noBinderArm64Cache = it }
+
+    private var noBinderThumbCache: NoBinderThumbSearch? = null
+
+    /**
+     * The arm32 (Thumb) no-binder search over this ELF, built once and shared by the two arm32 era strategies
+     * of [NoBinderLocator]. Same instance-scoped lifetime as [noBinderArm64].
+     */
+    fun noBinderThumb(): NoBinderThumbSearch = noBinderThumbCache ?: NoBinderThumbSearch(this).also { noBinderThumbCache = it }
 }
