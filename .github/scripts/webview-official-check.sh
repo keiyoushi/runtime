@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Run webviewpatch's pure-Kotlin locators against the current *official*, Google-signed Android System
 # WebView of the Stable, Beta and Canary channels, as an early warning that a new WebView may stop patching.
-# No device, no Google account. Two patches are checked:
+# No device, no Google account. Three patches are checked:
 #   * XRW (X-Requested-With adder, native-memory patch): the XrwLocator must still find the adder in each
 #     verified libwebviewchromium.so (OfficialCheckTest).
+#   * no-binder drop (navigator.share browser-side patch, native-memory): the NoBinderLocator must find exactly
+#     one patch site (standalone or inlined) in each verified arm64-v8a AND armeabi-v7a libwebviewchromium.so at
+#     M130+ (NoBinderLocatorTest.officialBuildsLocateExactlyOneSite).
 #   * native-web-apis (--enable-blink-features, reflection patch): the CommandLine dex locator must resolve
 #     exactly one class per build with the SupportLibReflectionUtil loader-boundary class still present
-#     (CommandLineLocatorTest), and every Blink feature name the patch enables must still exist in each .so
-#     (FeatureNameDriftTest).
+#     (CommandLineLocatorTest), and every Blink feature name the patch enables — the multiprocess set plus
+#     WebShare (the one the no-binder drop unlocks) — must still exist in each .so (FeatureNameDriftTest).
 #
 # The builds come from the private repo hazptr/webview-builds, which a maintainer's fetcher keeps current:
 # it pulls each channel's WebView from Google Play, verifies it in full (apksigner: one signer, v2/v3 and the
@@ -32,9 +35,12 @@
 #   * a profile with dexCount > 0 but no dex published -> FAIL (fetcher regression; gated here).
 #   * manifest.json fetchedAt older than 3 days       -> ::warning:: annotation, NOT a failure.
 #   * a verified lib the XRW locator finds no adder in -> FAIL (a new WebView may not patch). Done by gradle.
+#   * a verified arm64-v8a or armeabi-v7a M130+ lib the no-binder locator finds no site in, or finds an
+#     ambiguous one (two strategies emitting)          -> FAIL (the drop would stop applying; WebShare on an
+#                                                         unpatched build kills the renderer). Done by gradle.
 #   * the CommandLine locator resolving zero/ambiguous, members not resolvable, or SupportLibReflectionUtil
 #     gone, in a verified dex                          -> FAIL. Done by gradle.
-#   * a --enable-blink-features name gone from a .so    -> FAIL. Done by gradle.
+#   * a --enable-blink-features name gone from a .so    -> FAIL (includes WebShare). Done by gradle.
 #   * a WebView --disable-* switch gone from a .so      -> ::warning:: (weak signal), NOT a failure. By gradle.
 #   The source-at-tag drift checks (exact disable list, interface binders, the renderer enable-blink-features
 #   copy) are not reliable from the .so/dex artefacts and are left out here; see work/webview-native-apis/
@@ -286,11 +292,15 @@ main() {
 
   if [ "$run_gradle" -eq 0 ]; then echo "--no-run: layout only"; exit 0; fi
 
-  # Gate on all three official-channel checks: the XRW adder (OfficialCheckTest), the native-web-apis
+  # Gate on every official-channel check: the XRW adder (OfficialCheckTest), the no-binder drop locator over
+  # each arm64/arm32 lib (NoBinderLocatorTest.officialBuildsLocateExactlyOneSite), the native-web-apis
   # CommandLine dex locator + SupportLibReflectionUtil (CommandLineLocatorTest), and the --enable-blink-features
-  # feature-name drift + the warn-only disable-switch check (FeatureNameDriftTest).
+  # feature-name drift including WebShare + the warn-only disable-switch check (FeatureNameDriftTest).
+  # NoBinderLocatorTest's build-matrix methods are gated on -Dxrw.webview-builds (unset here) and skip; its
+  # synthetic/fail-closed and oracle-pin methods run too (fast, no I/O).
   exec "$GRADLE" :modules:webviewpatch:testDebugUnitTest --rerun-tasks \
     --tests keiyoushi.runtime.webviewpatch.OfficialCheckTest \
+    --tests keiyoushi.runtime.webviewpatch.NoBinderLocatorTest \
     --tests keiyoushi.runtime.webviewpatch.CommandLineLocatorTest \
     --tests keiyoushi.runtime.webviewpatch.FeatureNameDriftTest \
     -Dxrw.official-libs="$OUTDIR" \

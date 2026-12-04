@@ -51,11 +51,23 @@ class NativeWebApisTest {
     }
 
     @Test
-    fun `InstalledApp, WebShare and WebHID are never requested`() {
-        val all = NativeWebApis.requestedFeatures(multiProcess = true)
+    fun `InstalledApp and WebHID are never requested`() {
+        val all = NativeWebApis.requestedFeatures(multiProcess = true, noBinderApplied = true)
         assertFalse("InstalledApp" in all)
-        assertFalse("WebShare" in all)
         assertFalse("WebHID" in all)
+    }
+
+    @Test
+    fun `WebShare is enabled only when the no-binder drop is applied`() {
+        assertFalse("WebShare" in NativeWebApis.requestedFeatures(multiProcess = true, noBinderApplied = false))
+        assertFalse("WebShare" in NativeWebApis.requestedFeatures(multiProcess = false, noBinderApplied = false))
+        assertTrue("WebShare" in NativeWebApis.requestedFeatures(multiProcess = true, noBinderApplied = true))
+        assertTrue("WebShare" in NativeWebApis.requestedFeatures(multiProcess = false, noBinderApplied = true))
+    }
+
+    @Test
+    fun `WebShare defaults off when the no-binder flag is unspecified`() {
+        assertFalse("WebShare" in NativeWebApis.requestedFeatures(multiProcess = true))
     }
 
     @Test

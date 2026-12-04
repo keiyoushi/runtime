@@ -43,8 +43,12 @@ import kotlin.system.measureTimeMillis
  * `"applied:next-renderer"` when Chromium was already up (a renderer may be running and keeps the stock set; only
  * renderers launched from now on gain the APIs).
  *
- * **Left off on purpose.** `InstalledApp` and `WebShare` are never enabled: WebView registers no binder for either,
- * so a page that calls them kills the renderer (bad IPC). `SharedWorker` and `FileSystem` are enabled only on a
+ * **Left off on purpose.** `InstalledApp` is never enabled: WebView registers no binder for it, so a page that
+ * calls it kills the renderer (bad IPC). `WebShare` is enabled ONLY when the `no-binder-drop` patch is live in
+ * this process ([NoBinderDropState]): on its own WebView registers no `ShareService` binder, so a gesture-driven
+ * `navigator.share()` would kill the renderer, but with the browser-side drop in place the miss raises no bad
+ * message and `share()` resolves/rejects normally (see [NoBinderDropState] for the full coupling contract).
+ * `SharedWorker` and `FileSystem` are enabled only on a
  * multiprocess WebView: WebView disables `SharedWorker` in single-process mode, and `FileSystem` was disabled for
  * a missing API binding rather than for the process model, so both stay behind the multiprocess gate as the
  * conservative set. The gate reads WebView's own multiprocess flag; when it can't be read, both drop out.
@@ -103,9 +107,9 @@ internal object NativeWebApis {
     private val DEX_ENTRY = Regex("""classes\d*\.dex""")
 
     /**
-     * Blink runtime features enabled on every supported WebView. `InstalledApp` and `WebShare` are deliberately
-     * absent (see the class note). `SharedWorker` and `FileSystem` are added by [requestedFeatures] only when the
-     * WebView is multiprocess.
+     * Blink runtime features enabled on every supported WebView. `InstalledApp` is deliberately absent (see the
+     * class note), and `WebShare` is added by [requestedFeatures] only when the `no-binder-drop` patch is live.
+     * `SharedWorker` and `FileSystem` are added by [requestedFeatures] only when the WebView is multiprocess.
      */
     private val BASE_FEATURES = listOf(
         "Notifications",
@@ -128,8 +132,22 @@ internal object NativeWebApis {
      */
     private val MULTIPROCESS_FEATURES = listOf("SharedWorker", "FileSystem")
 
-    /** The features to enable on this host: the base set, plus the two single-process-unsafe ones when multiprocess. */
-    internal fun requestedFeatures(multiProcess: Boolean): List<String> = if (multiProcess) BASE_FEATURES + MULTIPROCESS_FEATURES else BASE_FEATURES
+    /**
+     * Enabled only when the `no-binder-drop` browser-side patch is live in this process (see the class note and
+     * [NoBinderDropState]). Without the drop, enabling this would route a gesture-driven `navigator.share()` into
+     * the renderer-killing bad-message path, so it is gated on the drop and never enabled on its own.
+     */
+    private val NO_BINDER_FEATURES = listOf("WebShare")
+
+    /**
+     * The features to enable on this host: the base set, plus the two single-process-unsafe ones when
+     * [multiProcess], plus `WebShare` when [noBinderApplied] (the `no-binder-drop` patch is live, so the
+     * renderer-side enable is safe). Default [noBinderApplied] = false keeps `WebShare` off unless the browser
+     * side is in place.
+     */
+    internal fun requestedFeatures(multiProcess: Boolean, noBinderApplied: Boolean = false): List<String> = BASE_FEATURES +
+        (if (multiProcess) MULTIPROCESS_FEATURES else emptyList()) +
+        (if (noBinderApplied) NO_BINDER_FEATURES else emptyList())
 
     /**
      * Enables the native Blink web APIs for renderers launched from now on. Returns one of:
@@ -231,7 +249,9 @@ internal object NativeWebApis {
             Log.i(TAG, "located CommandLine ${resolved.className} (era ${resolved.era.name}, $locateSource)")
 
             val multiProcess = access.isMultiProcess() ?: false
-            val requested = requestedFeatures(multiProcess)
+            // WebShare is added only when the no-binder-drop browser-side patch is live in this process (Entry
+            // applies it before native-web-apis); without the drop a share() would kill the renderer.
+            val requested = requestedFeatures(multiProcess, NoBinderDropState.isApplied())
             val existing = access.getSwitchValue(SWITCH)
             val merged = mergeBlinkFeatures(existing, requested)
             access.appendSwitchWithValue(SWITCH, merged)
