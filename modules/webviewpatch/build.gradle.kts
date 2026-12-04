@@ -4,7 +4,9 @@ plugins {
 
 runtimeModule {
     name = "webviewpatch"
-    api = 1
+    // api 2 adds WebViewPatches.applyAll (the typed batch contract); minApi 1 keeps serving api-1 extensions,
+    // which call only apply(id).
+    api = 2
     minApi = 1
 }
 
@@ -16,7 +18,17 @@ android {
         // the test JVM (never forward a blank) so those tests skip; the builds (real WebView `.so`s, ~150 MB
         // each) are never committed.
         unitTests.all { test ->
-            listOf("xrw.webview-builds", "xrw.official-libs").forEach { prop ->
+            listOf(
+                "xrw.webview-builds",
+                "xrw.official-libs",
+                // The native-web-apis CommandLine locator's corpus matrix: a dir of <build>/classes*.dex (or
+                // <build>/wv.apk). Unset in a normal build, so CommandLineLocatorTest's corpus tests skip.
+                "nativewebapis.webview-dex",
+                "nativewebapis.webview-apks",
+                // The native-web-apis feature-name drift matrix: a dir of <build>/*.so. Unset in a normal build,
+                // so FeatureNameDriftTest skips. The daily job points it at the verified official-channel libs.
+                "nativewebapis.webview-libs",
+            ).forEach { prop ->
                 System.getProperty(prop)?.takeIf { it.isNotBlank() }?.let { test.systemProperty(prop, it) }
             }
             // Surface the official-channel check's per-row log (OfficialCheckTest: channel, version,
