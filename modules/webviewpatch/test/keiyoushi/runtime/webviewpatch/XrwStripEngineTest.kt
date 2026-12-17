@@ -237,7 +237,7 @@ class XrwStripEngineTest {
     @Test
     fun `an unsupported ABI settles and marks the cheap key settled`() {
         val f = Fixture()
-        f.ops.lib = NativeMemory.MappedLib(0x400000L, "/lib.so", 0L, "x86_64")
+        f.ops.lib = NativeMemory.MappedLib(0x400000L, "/lib.so", 0L, "x86")
         assertEquals(SETTLED, f.patch())
         assertTrue("later runs must not rescan", f.shared.isSettled("ck"))
         assertTrue(f.map.isEmpty())

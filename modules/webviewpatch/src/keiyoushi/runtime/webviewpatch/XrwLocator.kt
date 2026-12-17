@@ -10,13 +10,13 @@ package keiyoushi.runtime.webviewpatch
  *
  * The per-era shape differs (out-of-line pure adder, inlined set-chain, committed-mode dispatch; arm64 and
  * arm32 Thumb), so the locate is split into [LocateStrategy] implementations tried in order by
- * [strategies]; see that list.
+ * [strategies]; see that list. x86_64 builds (emulators) go to [XrwLocator.x86Strategies] instead.
  */
 internal data class LocateResult(
-    val adder: Long?, // patch offset VA (adder entry for RET, SetHeader bl for NOP), or null (no-match)
+    val adder: Long?, // patch offset VA (adder entry for RET, SetHeader bl for NOP, find-guard jne on x86_64), or null (no-match)
     val verifyHex: String?, // the 16-byte verify window, or null
-    val patchHex: String?, // patch bytes: arm64 RET c0035fd6 / NOP 1f2003d5 / movz wN,#0 (mode era) / Thumb bx lr 7047 / Thumb movs or mov.w rN,#0 (arm32 mode era)
-    val verifyVa: Long?, // VA where the verify window begins (== adder for RET/Thumb, adder-12 for NOP, adder-8 for both mode eras), or null
+    val patchHex: String?, // patch bytes: arm64 RET c0035fd6 / NOP 1f2003d5 / movz wN,#0 (mode era) / Thumb bx lr 7047 / Thumb movs or mov.w rN,#0 (arm32 mode era) / x86_64 jmp eb rel8 or nop + jmp 90e9
+    val verifyVa: Long?, // VA where the verify window begins (== adder for RET/Thumb, adder-12 for NOP, adder-8 for both mode eras and x86_64), or null
     val reason: String?, // no-match reason, or null on emit
 ) {
     companion object {
@@ -126,9 +126,12 @@ internal object XrwLocator {
 
     fun locate(bytes: ByteArray): LocateResult = locate(ArrayByteSource(bytes))
 
+    /** x86_64 images (emulators) get their own list, so the arm strategies never read x86 code as arm words. */
+    internal val x86Strategies: List<LocateStrategy> = listOf(X64FindGuardStrategy)
+
     fun locate(src: ByteSource): LocateResult {
         val elf = Elf(src)
-        for (strategy in strategies) {
+        for (strategy in if (elf.isX86_64) x86Strategies else strategies) {
             strategy.locate(elf)?.let { return it }
         }
         return LocateResult.noMatch("no strategy matched")

@@ -53,10 +53,11 @@ class OfficialCheckTest {
         assertEquals("the locator found no adder in these verified official WebView libs — a new WebView may not patch", emptyList<String>(), misses)
     }
 
-    /** The [LocateStrategy] id that claims this build, for the per-row log. */
+    /** The [LocateStrategy] id that claims this build, for the per-row log, from the list [XrwLocator.locate] walks for its arch. */
     private fun era(so: File): String {
         val elf = Elf(so.readBytes())
-        return XrwLocator.strategies.firstNotNullOfOrNull { s -> s.locate(elf)?.takeIf { it.adder != null }?.let { s.id } } ?: "?"
+        val strategies = if (elf.isX86_64) XrwLocator.x86Strategies else XrwLocator.strategies
+        return strategies.firstNotNullOfOrNull { s -> s.locate(elf)?.takeIf { it.adder != null }?.let { s.id } } ?: "?"
     }
 
     private fun readMeta(tsv: File): List<Row> {

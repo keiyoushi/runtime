@@ -221,7 +221,7 @@ internal object NativeMemory {
         }
     }
 
-    private val NEEDED_SECTIONS = setOf(SEC_TEXT, SEC_RODATA, SEC_DATA_REL_RO, SEC_DATA_REL_RO_LOCAL)
+    private val NEEDED_SECTIONS = setOf(SEC_TEXT, SEC_RODATA, SEC_DATA_REL_RO, SEC_DATA_REL_RO_LOCAL, SEC_EH_FRAME_HDR)
 
     /**
      * The smallest prefix of the `.so` that covers every section the locator reads. Reads the
@@ -349,15 +349,6 @@ internal object NativeMemory {
 
     /** Bytes compared against the ELF magic when sniffing a mapping's start. */
     private const val ELF_MAGIC_LEN = 4
-
-    /** e_machine: the 16-bit architecture id, at this header offset. */
-    private const val E_MACHINE = 0x12
-
-    /** e_machine values the ABI probe distinguishes. */
-    private const val EM_386 = 3
-    private const val EM_ARM = 40
-    private const val EM_X86_64 = 62
-    private const val EM_AARCH64 = 183
 
     /** 64-bit ELF header: program-header table offset, entry size, entry count. */
     private const val E_PHOFF_64 = 0x20
