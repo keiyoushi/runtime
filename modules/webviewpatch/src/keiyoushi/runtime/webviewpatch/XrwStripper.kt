@@ -45,7 +45,7 @@ internal object XrwStripper {
      * mapped yet (cold process), which the caller reports as a failure. Never throws.
      */
     suspend fun patchProcess(context: Context): Outcome = withContext(Dispatchers.IO) {
-        // Unsupported host (non-ART, /proc-less, non-arm): settle at once, before any android.* or store work.
+        // Unsupported host (non-ART, /proc-less, neither arm nor x86_64): settle at once, before any android.* or store work.
         if (!hostSupported()) return@withContext Outcome.SETTLED
         val app = context.applicationContext
         try {
@@ -96,13 +96,13 @@ internal object XrwStripper {
     }
 
     // Computed once per classloader: whether this host supports the in-process patch at all. On an unsupported
-    // host (a JVM extension runner, a non-arm or /proc-less platform) the lib settles silently and touches
+    // host (a JVM extension runner, a non-arm non-x86_64 or /proc-less platform) the lib settles silently and touches
     // nothing. Read before any android.* class, so a stub/missing android API can't break the host's run.
     private val supportedHostReason: String? by lazy {
         hostUnsupportedReason(System.getProperty("java.vm.name"), System.getProperty("os.arch"), File("/proc/self/maps").canRead())
     }
 
-    /** True only on a host the patch supports (ART/Dalvik, readable `/proc/self/maps`, arm ABI). Never throws. */
+    /** True only on a host the patch supports (ART/Dalvik, readable `/proc/self/maps`, arm or x86_64 ABI). Never throws. */
     fun hostSupported(): Boolean = hostUnsupportedReason() == null
 
     /**

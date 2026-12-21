@@ -125,7 +125,7 @@ internal fun okBackstop(exit: ExitKind, newCount: Int, threshold: Int): OkBackst
 /**
  * Whether this host is one the in-process patch supports, from signals that touch no `android.*` class: the
  * runtime must be ART/Dalvik (not a desktop JVM running extensions, e.g. Suwayomi/KCEF), `/proc/self/maps`
- * must be readable, and the ABI must be arm. A false here settles the lib silently (header stays), so the
+ * must be readable, and the ABI must be arm or x86_64. A false here settles the lib silently (header stays), so the
  * opt-in patch never breaks a source on a host it doesn't support.
  */
 internal fun hostSupported(vmName: String?, osArch: String?, mapsReadable: Boolean): Boolean = hostUnsupportedReason(vmName, osArch, mapsReadable) == null
@@ -139,7 +139,7 @@ internal fun hostUnsupportedReason(vmName: String?, osArch: String?, mapsReadabl
     if (vmName?.contains("Dalvik", ignoreCase = true) != true) return "this isn't an Android WebView runtime"
     if (!mapsReadable) return "/proc/self/maps isn't readable"
     val arch = osArch?.lowercase().orEmpty()
-    if (arch.contains("aarch64") || arch.contains("arm")) return null
+    if (arch.contains("aarch64") || arch.contains("arm") || arch == "x86_64") return null
     return if (arch.isBlank()) "this device's CPU isn't covered" else "$osArch devices aren't covered"
 }
 

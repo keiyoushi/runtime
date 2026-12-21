@@ -76,6 +76,19 @@ internal const val ELF_MAG3 = 0x46 // 'F'
 internal const val EI_CLASS = 4
 internal const val ELFCLASS64 = 2
 
+/** e_machine: the 16-bit architecture id, at this header offset in both layouts, and the values read. */
+internal const val E_MACHINE = 0x12
+internal const val EM_386 = 3
+internal const val EM_ARM = 40
+internal const val EM_X86_64 = 62
+internal const val EM_AARCH64 = 183
+
+/** The unwind lookup table the x86_64 locator reads function starts from, and the encodings it accepts. */
+internal const val SEC_EH_FRAME_HDR = ".eh_frame_hdr"
+internal const val EH_PE_PCREL_SDATA4 = 0x1b
+internal const val EH_PE_UDATA4 = 0x03
+internal const val EH_PE_DATAREL_SDATA4 = 0x3b
+
 /** 64-bit ELF header: section-header table offset, entry size, entry count, section-name string-table index. */
 internal const val E_SHOFF_64 = 0x28
 internal const val E_SHENTSIZE_64 = 0x3a
@@ -110,7 +123,7 @@ internal const val SEC_DATA_REL_RO_LOCAL = ".data.rel.ro.local"
 /**
  * Minimal pure-Kotlin ELF reader for the XRW locator.
  *
- * Parses the section-header table of a 32- or 64-bit little-endian ARM ELF, exposes the
+ * Parses the section-header table of a 32- or 64-bit little-endian ELF (arm, or x86_64 on emulators), exposes the
  * sections the locate needs (.text / .rodata / .data.rel.ro[.local]) and the primitives to
  * read words and scan strings. No Android, no native, no third-party deps.
  */
@@ -121,6 +134,27 @@ internal class Elf(private val src: ByteSource) {
 
     val is64: Boolean
     val named: Map<String, Sec>
+
+    /** e_machine (62 = x86_64), read only to keep the arm strategies off an x86_64 image. */
+    val machine: Int get() = u16(E_MACHINE)
+
+    val isX86_64: Boolean get() = is64 && machine == EM_X86_64
+
+    /** [len] raw bytes at file offset [foff]. */
+    fun slice(foff: Int, len: Int): ByteArray = src.slice(foff, len)
+
+    /**
+     * Sorted function start VAs from the `.eh_frame_hdr` lookup table (x86_64 builds keep one), or null
+     * when the section is missing or uses an encoding other than the usual sdata4 table.
+     */
+    fun functionStarts(): LongArray? {
+        val hdr = named[SEC_EH_FRAME_HDR] ?: return null
+        val o = hdr.foff.toInt()
+        if (hdr.size < 12 || u8(o) != 1 || u8(o + 1) != EH_PE_PCREL_SDATA4 || u8(o + 2) != EH_PE_UDATA4 || u8(o + 3) != EH_PE_DATAREL_SDATA4) return null
+        val count = u32(o + 8).toInt()
+        if (count <= 0 || 12L + count * 8L > hdr.size) return null
+        return LongArray(count) { hdr.addr + u32(o + 12 + it * 8).toInt() }.also { it.sort() }
+    }
 
     private fun u8(o: Int): Int = src.u8(o)
 
