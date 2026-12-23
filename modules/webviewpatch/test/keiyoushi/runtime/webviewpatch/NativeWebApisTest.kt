@@ -118,4 +118,18 @@ class NativeWebApisTest {
         assertEquals("applied", blinkAppliedStatus(webViewAlreadyLoaded = false))
         assertEquals("applied:next-renderer", blinkAppliedStatus(webViewAlreadyLoaded = true))
     }
+
+    @Test
+    fun `a later apply completes the list with the union when the no-binder drop went live after it`() {
+        // First apply, before the no-binder drop went live: WebShare is withheld.
+        val first = NativeWebApis.requestedFeatures(major = 159, multiProcess = true, noBinderApplied = false)
+        assertFalse("WebShare" in first)
+        // The drop goes live, so a later apply now requests WebShare too.
+        val later = NativeWebApis.requestedFeatures(major = 159, multiProcess = true, noBinderApplied = true)
+        assertTrue("WebShare" in later)
+        // Merging the later request into what the first apply put down yields the union: every earlier feature,
+        // plus WebShare, no duplicates. On device this rewritten switch is what the next renderer reads.
+        val merged = mergeBlinkFeatures(first.joinToString(","), later)
+        assertEquals((first + "WebShare").toSet(), merged.split(",").toSet())
+    }
 }

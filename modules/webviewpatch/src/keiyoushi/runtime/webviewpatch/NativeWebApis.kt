@@ -86,18 +86,27 @@ internal object NativeWebApis {
     /**
      * Process-wide record that this process already appended the switch, with the list it appended. Lives in
      * [RuntimeHost.state] so it survives a runtime hand-over: a second caller, or a newer runtime loaded
-     * mid-session, reads it and adopts instead of appending again. Value: the merged feature list (a [String],
-     * the only kind of value the next runtime version can still read).
+     * mid-session, reads it and adopts instead of appending again, unless the request has since grown (the
+     * no-binder drop going live adds `WebShare`, or a newer runtime knows more features), when the switch is
+     * rewritten with the union of this list and the new request ([appliedCoversRequest]). Value: the merged
+     * feature list (a [String], the only kind of value the next runtime version can still read).
      */
     private const val APPLIED_KEY = "webviewpatch.blink.applied"
 
     /**
-     * Process-wide record of the status the FIRST apply in this process returned (`"applied"` or
-     * `"applied:next-renderer"`). A later caller adopts this exact status rather than a plain `"applied"`, so it
-     * learns the same next-renderer caveat the first caller did. A [String], for the same cross-version reason as
-     * [APPLIED_KEY].
+     * Process-wide record of the status the most recent append in this process returned (`"applied"` or
+     * `"applied:next-renderer"`). A later caller whose request the appended list already covers adopts this exact
+     * status rather than a plain `"applied"`, so it learns the same next-renderer caveat the append did. A
+     * [String], for the same cross-version reason as [APPLIED_KEY].
      */
     private const val STATUS_KEY = "webviewpatch.blink.status"
+
+    /**
+     * Process-wide record of the host's multiprocess flag at the first apply, so [appliedCoversRequest] can tell
+     * cheaply, without reloading the provider, which features a fresh request would gate in. Fixed per process. A
+     * [String] `"true"`/`"false"`, for the same cross-version reason as [APPLIED_KEY].
+     */
+    private const val MULTIPROCESS_KEY = "webviewpatch.blink.multiprocess"
 
     // One native-web-apis apply runs at a time in this process.
     private val applyLock = Mutex()
@@ -194,15 +203,18 @@ internal object NativeWebApis {
     suspend fun enable(context: Context, webViewAlreadyLoaded: Boolean): String {
         val app = context.applicationContext
         return try {
-            // Adopt the first apply's status if this process already applied: a later caller (or a newer runtime
-            // loaded mid-session) gets the same next-renderer caveat, not a plain "applied". Checked before the
-            // lock for the common adopt case, and again under it so a caller that waited behind the one that
-            // applied sees the stored status instead of applying twice. doEnable reads the cache, scans the dex
-            // and writes the cache on Dispatchers.IO and does every WebView/CommandLine touch on Dispatchers.Main,
-            // so no step races a renderer launch. Fail-safe: any Throwable but CancellationException is a status.
-            appliedStatus()?.let { return it }
+            // Adopt the recorded status when this process already applied AND the list it appended already
+            // covers what we'd request now; a later caller (or a newer runtime loaded mid-session) then gets the
+            // same next-renderer caveat, not a plain "applied". When the request has since grown (the no-binder
+            // drop went live, or a newer runtime knows more features), fall through to doEnable, which appends the
+            // union. Checked before the lock for the common adopt case, and again under it so a caller that waited
+            // behind the one that applied sees the stored status instead of applying twice. doEnable reads the
+            // cache, scans the dex and writes the cache on Dispatchers.IO and does every WebView/CommandLine touch
+            // on Dispatchers.Main, so no step races a renderer launch. Fail-safe: any Throwable but
+            // CancellationException is a status.
+            appliedStatus()?.takeIf { appliedCoversRequest() }?.let { return it }
             applyLock.withLock {
-                appliedStatus() ?: doEnable(app, webViewAlreadyLoaded)
+                appliedStatus()?.takeIf { appliedCoversRequest() } ?: doEnable(app, webViewAlreadyLoaded)
             }
         } catch (c: CancellationException) {
             throw c
@@ -214,6 +226,20 @@ internal object NativeWebApis {
 
     /** The status the first apply in this process stored, or null when nothing has applied here yet. */
     private fun appliedStatus(): String? = RuntimeHost.state[STATUS_KEY] as? String
+
+    /**
+     * Whether the list already appended ([APPLIED_KEY]) covers every feature a fresh request would ask for now,
+     * so the stored status can be adopted without re-appending. A request only ever GROWS within a process: the
+     * no-binder drop going live adds `WebShare`, and a newer runtime loaded mid-session may know more features.
+     * Cheap: the WebView major needs no provider, and the multiprocess flag is read from [MULTIPROCESS_KEY]. When
+     * the major can't be read, the stored status is kept rather than risk re-running the locate.
+     */
+    private fun appliedCoversRequest(): Boolean {
+        val applied = RuntimeHost.state[APPLIED_KEY] as? String ?: return false
+        val major = webViewMajorVersion() ?: return true
+        val multiProcess = RuntimeHost.state[MULTIPROCESS_KEY] == true.toString()
+        return applied.containsFeatures(requestedFeatures(major, multiProcess, NoBinderDropState.isApplied()))
+    }
 
     // The cache read/write and the dex scan/locate are pure file I/O and parse (they touch no live WebView or
     // CommandLine state) and run on Dispatchers.IO so a multi-dex scan never blocks the main thread. Every
@@ -282,9 +308,13 @@ internal object NativeWebApis {
                 return@withContext "failed:append did not take"
             }
 
+            // Derive the status from the already-loaded signal for every append, first apply or completion: a
+            // completion adds features only to renderers launched from here on, so when one is already running
+            // "applied:next-renderer" is the honest answer, not the first apply's plain "applied".
             val status = blinkAppliedStatus(webViewAlreadyLoaded)
             RuntimeHost.state[APPLIED_KEY] = merged
             RuntimeHost.state[STATUS_KEY] = status
+            RuntimeHost.state[MULTIPROCESS_KEY] = multiProcess.toString()
             // Cache the located class only AFTER the append, and only for a fresh scan or a rescan (fromCache
             // false). Writing it earlier hands the main thread to IO between the provider load and the append, and
             // a WebView opened by another source in that gap would launch the renderer without the switch. A
