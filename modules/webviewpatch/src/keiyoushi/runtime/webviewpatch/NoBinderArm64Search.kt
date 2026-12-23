@@ -147,16 +147,19 @@ internal class NoBinderArm64Search(private val elf: Elf) {
      * instructions (never before the anchor at [aIdx]):
      * - STACK: an immediate `add`/`sub x0, <sp|x29>, #imm` — a stack-temp pointer (the concat dest).
      * - HOST: a shifted-register `add x0, xBase, xOff` with xBase neither sp nor x29 — `this + offset`.
-     * - OTHER: anything else, or x0 not written in the window.
+     * - OTHER: anything else, including x0 left by a call or by any other instruction, or not written in the
+     *   window. Only the last writer counts: an add further back no longer holds at the bl.
      */
     private fun x0Source(blIdx: Int, aIdx: Int): X0 {
         val lo = maxOf(aIdx, blIdx - X0_LOOKBACK)
         var j = blIdx - 1
         while (j >= lo) {
             val w = word(j)
-            if (rd(w) == 0L) {
+            if (isBl(w) || isBlr(w)) return X0.OTHER
+            if (writesX0(w)) {
                 if (isAddImm(w) || isSubImm(w)) return if (rn(w) == 29L || rn(w) == 31L) X0.STACK else X0.OTHER
                 if (isAddShiftedReg(w)) return if (rn(w) == 29L || rn(w) == 31L) X0.STACK else X0.HOST
+                return X0.OTHER
             }
             j--
         }

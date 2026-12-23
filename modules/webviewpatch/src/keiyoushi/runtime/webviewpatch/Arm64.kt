@@ -57,6 +57,18 @@ internal const val TBZ = 0x36000000L
 internal const val TBNZ = 0x37000000L
 internal const val COMPARE_BRANCH_MASK = 0x7F000000L
 
+/** BLR (call through a register), including the pointer-authenticated forms. */
+internal const val BLR = 0xD63F0000L
+internal const val BLR_MASK = 0xFEFFF000L
+
+/** CCMP/CCMN: a data-processing instruction with no destination register. */
+internal const val COND_COMPARE = 0x1A400000L
+internal const val COND_COMPARE_MASK = 0x1FE00000L
+
+/** MRS (read a system register). */
+internal const val MRS = 0xD5300000L
+internal const val MRS_MASK = 0xFFF00000L
+
 /** B.cond (conditional branch immediate). */
 internal const val B_COND = 0x54000000L
 internal const val B_COND_MASK = 0xFF000010L
@@ -149,6 +161,51 @@ internal fun blTarget(pc: Long, w: Long): Long {
     var imm = w and 0x03FFFFFF
     if (imm and (1L shl 25) != 0L) imm -= (1L shl 26)
     return pc + imm * 4
+}
+
+internal fun isBlr(w: Long): Boolean = (w and BLR_MASK) == BLR
+
+/**
+ * Whether [w] leaves a new value in x0/w0: a data-processing instruction with destination 0, `mrs x0`, a load
+ * (single, pair, literal, exclusive or atomic) into it, or a load/store that writes its base x0 back. Not
+ * covered: calls, moves out of a SIMD register, SIMD structure loads/stores and a store-exclusive's status.
+ */
+internal fun writesX0(w: Long): Boolean {
+    val group = (w ushr 25) and 0xF
+    return when {
+        // Data processing: immediate (100x) and register (x101). A conditional compare has flags in the low bits.
+        group == 0x8L || group == 0x9L -> rd(w) == 0L
+        group == 0x5L || group == 0xDL -> rd(w) == 0L && (w and COND_COMPARE_MASK) != COND_COMPARE
+        (w and MRS_MASK) == MRS -> rd(w) == 0L
+        group and 0x5L == 0x4L -> loadStoreWritesX0(w)
+        else -> false
+    }
+}
+
+// Bits 27 and 25 are 1 and 0 here; bit 26 marks a SIMD transfer register, which can still write its base back.
+private fun loadStoreWritesX0(w: Long): Boolean {
+    val simd = (w ushr 26) and 1L == 1L
+    val intoX0 = !simd && rd(w) == 0L
+    val secondIsX0 = !simd && (w ushr 10) and 0x1F == 0L
+    val baseIsX0 = rn(w) == 0L
+    return when ((w ushr 27) and 7) {
+        5L -> { // pair: pre/post-index is bit 23
+            val load = w and LDST_PAIR_LOAD_BIT != 0L
+            (load && (intoX0 || secondIsX0)) || (baseIsX0 && (w ushr 23) and 1L == 1L)
+        }
+        7L -> { // single register
+            val opc = (w ushr 22) and 3
+            val prefetch = w ushr 30 == 3L && opc == 2L
+            val unsignedOffset = (w ushr 24) and 1L == 1L
+            val atomic = !unsignedOffset && (w ushr 21) and 1L == 1L && (w ushr 10) and 3L == 0L
+            val writesBack = !unsignedOffset && (w ushr 21) and 1L == 0L && (w ushr 10) and 1L == 1L
+            (intoX0 && !prefetch && (opc != 0L || atomic)) || (baseIsX0 && writesBack)
+        }
+        // Literal load (size 3 is a prefetch), or with bit 24 an unscaled acquire/release (opc 0 is a store).
+        3L -> intoX0 && if ((w ushr 24) and 1L == 0L) w ushr 30 != 3L else (w ushr 22) and 3 != 0L
+        1L -> !simd && w and LDST_PAIR_LOAD_BIT != 0L && (intoX0 || ((w ushr 21) and 1L == 1L && secondIsX0)) // exclusive
+        else -> false
+    }
 }
 
 internal fun isRet(w: Long): Boolean = (w and RET_MASK) == RET

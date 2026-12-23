@@ -1,6 +1,7 @@
 package keiyoushi.runtime.webviewpatch
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -83,6 +84,66 @@ class NoBinderSyntheticTest {
         val r = NoBinderLocator.locate(b.build())
         assertNull(r.site)
         assertTrue(r.reason!!.contains("ReportBadMessage"))
+    }
+
+    @Test
+    fun inlinedReceiverAddMustBeTheLastWriteOfX0() {
+        // A receiver-shaped add whose x0 is gone by the bl: replaced by a move or a load, or by the result of
+        // a call in between. None of these bls takes the receiver, so none may be patched.
+        val clobbers = mapOf<String, Arm64Elf.() -> Unit>(
+            "mov x0, x22" to { raw(0xAA1603E0L) },
+            "ldr x0, [x22]" to { raw(0xF94002C0L) },
+            "ldp x8, x0, [x22]" to { raw(0xA94002C8L) },
+            "blr x8" to { raw(0xD63F0100L) },
+        )
+        for ((name, clobber) in clobbers) {
+            val r = NoBinderLocator.locate(inlinedWith(clobber).build())
+            assertNull(name, r.site)
+            assertTrue(name, r.reason!!.contains("ReportBadMessage"))
+        }
+    }
+
+    @Test
+    fun inlinedReceiverSurvivesInstructionsThatOnlyReadX0() {
+        for ((name, w) in mapOf("str x0, [sp, #8]" to 0xF90007E0L, "stp x0, x8, [sp]" to 0xA90023E0L, "cmp x0, #0" to 0xF100001FL)) {
+            assertEquals(name, "inlined", NoBinderLocator.locate(inlinedWith { raw(w) }.build()).strategy)
+        }
+    }
+
+    /** The inlined shape with [between] placed after the receiver add and before the ReportBadMessage bl. */
+    private fun inlinedWith(between: Arm64Elf.() -> Unit): Arm64Elf {
+        val b = Arm64Elf()
+        b.func("bind") {
+            adrpAdd(0, b.nobindVa)
+            bl(0x6000L)
+            adrpAdd(1, b.scopeVa)
+            addImm(0, 31, 0x20)
+            bl(0x6000L) // concat
+            addShiftedReg(0, 20, 21) // receiver
+            between()
+            bl(0x7000L)
+            ret()
+        }
+        return b
+    }
+
+    @Test
+    fun writesX0TellsWritersFromReaders() {
+        val writers = mapOf(
+            "movz w0, #1" to 0x52800020L, "adrp x0, #0" to 0x90000000L, "csel x0, x1, x2, eq" to 0x9A820020L,
+            "mrs x0, tpidr_el0" to 0xD53BD040L, "ldrb w0, [x1]" to 0x39400020L, "ldur x0, [x1, #-8]" to 0xF85F8020L,
+            "ldr x0, [x1, x2]" to 0xF8626820L, "ldr x0, <literal>" to 0x58000040L, "ldp x0, x1, [x2]" to 0xA9400440L,
+            "ldp x1, x0, [x2]" to 0xA9400041L, "ldr x1, [x0], #8" to 0xF8408401L, "stp x1, x2, [x0, #16]!" to 0xA9810801L,
+            "str q0, [x0], #16" to 0x3C810400L, "ldadd x1, x0, [x2]" to 0xF8210040L, "ldxr x0, [x1]" to 0xC85F7C20L,
+        )
+        val others = mapOf(
+            "nop" to 0xD503201FL, "str x0, [x1]" to 0xF9000020L, "stp x0, x1, [x2]" to 0xA9000440L,
+            "ldr x1, [x0]" to 0xF9400001L, "ldr q0, [x1]" to 0x3DC00020L, "ldp d0, d1, [x1]" to 0x6D400420L,
+            "ccmp x1, x2, #0, eq" to 0xFA420020L, "prfm pldl1keep, [x1]" to 0xF9800020L, "cbz x0, #8" to 0xB4000040L,
+            "stxr w1, x0, [x2]" to 0xC8017C40L,
+        )
+        for ((name, w) in writers) assertTrue(name, writesX0(w))
+        for ((name, w) in others) assertFalse(name, writesX0(w))
     }
 
     @Test
@@ -233,6 +294,7 @@ private class Arm64Elf {
 
     fun nop() = emit(0xD503201F.toInt())
     fun ret() = emit(0xD65F03C0.toInt())
+    fun raw(w: Long) = emit(w.toInt())
     private fun paciasp() = emit(0xD503233F.toInt())
 
     fun bl(targetVa: Long) {
