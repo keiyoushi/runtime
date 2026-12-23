@@ -13,12 +13,12 @@
         "name": "Keiyoushi Runtime",
         "packageName": "keiyoushi.runtime",
         "resources": {
-          "apkUrl": "https://github.com/keiyoushi/runtime/releases/download/v2/keiyoushi-runtime-v1.6.2.apk",
-          "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/runtime@3129cc3d158b31d1e122d9488774a30cd0b35140/host/res/mipmap-xxxhdpi/ic_launcher.png"
+          "apkUrl": "https://github.com/keiyoushi/runtime/releases/download/v3/keiyoushi-runtime-v1.6.3.apk",
+          "iconUrl": "https://cdn.jsdelivr.net/gh/keiyoushi/runtime@fb99f1a20c929420fafa512671674a277cbd3c72/host/res/mipmap-xxxhdpi/ic_launcher.png"
         },
         "extensionLib": "1.6",
-        "versionCode": "2",
-        "versionName": "1.6.2",
+        "versionCode": "3",
+        "versionName": "1.6.3",
         "contentWarning": "CONTENT_WARNING_SAFE",
         "sources": [
           {
