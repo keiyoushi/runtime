@@ -1,9 +1,13 @@
 package keiyoushi.lib.runtime
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +19,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RuntimeModuleTest {
     interface Demo : RuntimeContract {
         @Throws(Exception::class)
@@ -169,38 +174,58 @@ class RuntimeModuleTest {
         assertEquals(true, RuntimeHost.state["demo.applied"])
     }
 
-    @Test
-    fun awaitTimesOutWhenNoRuntimeRegisters() {
-        assertFalse(runBlocking { RuntimeModule("demo", 1).awaitRuntime(timeoutMs = 50) })
+    /** [RuntimeModule.awaitBind] in a process [age] ms old, on the test's virtual clock */
+    private suspend fun RuntimeModule.awaitDemo(age: Long): Demo {
+        awaitRegistration { age }
+        return bind<Demo>()
     }
 
     @Test
-    fun awaitReturnsOnceALateRuntimeRegisters() {
-        val module = RuntimeModule("demo", 1)
-        val available = runBlocking {
-            val waiting = async { module.awaitRuntime(timeoutMs = 2_000) }
-            launch {
-                delay(30)
-                register(1)
-            }
-            waiting.await()
-        }
-        assertTrue(available)
-    }
-
-    @Test
-    fun awaitReturnsImmediatelyWhenRuntimeAlreadyRegistered() {
+    fun awaitBindDoesNotWaitForARegisteredRuntime() = runTest {
         register(1)
-        assertTrue(runBlocking { RuntimeModule("demo", 1).awaitRuntime(timeoutMs = 0) })
+        assertEquals("v1:x", RuntimeModule("demo", 1).awaitBind<Demo>().echo("x"))
+        assertEquals(0L, currentTime)
     }
 
     @Test
-    fun awaitReturnsFalseForATooOldRuntimeWithoutWaiting() {
+    fun awaitBindWaitsForALateRuntime() = runTest {
+        val demo = async { RuntimeModule("demo", 1).awaitDemo(age = 1_000) }
+        delay(3_000)
+        assertFalse(demo.isCompleted)
+        register(1)
+        assertEquals("v1:x", demo.await().echo("x"))
+        assertTrue("noticed at $currentTime", currentTime < 3_100)
+    }
+
+    @Test
+    fun awaitBindGivesUpWhenStartupIsOver() = runTest {
+        val error = runCatching { RuntimeModule("demo", 1).awaitDemo(age = 15_000) }.exceptionOrNull()
+        assertTrue("$error", error is IOException && error.message!!.contains("isn't installed"))
+        assertEquals(5_000L, currentTime)
+    }
+
+    @Test
+    fun awaitBindDoesNotWaitLongAfterStartup() = runTest {
+        val error = runCatching { RuntimeModule("demo", 1).awaitDemo(age = 60_000) }.exceptionOrNull()
+        assertTrue("$error", error is IOException && error.message!!.contains("isn't installed"))
+        assertEquals(0L, currentTime)
+    }
+
+    @Test
+    fun awaitBindFailsAtOnceForATooOldRuntime() = runTest {
         register(1, api = 1)
-        val start = System.nanoTime()
-        val available = runBlocking { RuntimeModule("demo", 2).awaitRuntime(timeoutMs = 10_000) }
-        val elapsedMs = (System.nanoTime() - start) / 1_000_000
-        assertFalse(available)
-        assertTrue("a too-old runtime should answer at once, not wait out the timeout (took ${elapsedMs}ms)", elapsedMs < 1_000)
+        val error = runCatching { RuntimeModule("demo", 2).awaitDemo(age = 0) }.exceptionOrNull()
+        assertTrue("$error", error is IOException && error.message!!.startsWith("Update Keiyoushi Runtime"))
+        assertEquals(0L, currentTime)
+    }
+
+    @Test
+    fun awaitBindIsCancellable() = runTest {
+        val waiting = launch { RuntimeModule("demo", 1).awaitDemo(age = 0) }
+        delay(1_000)
+        assertTrue(waiting.isActive)
+        waiting.cancelAndJoin()
+        assertTrue(waiting.isCancelled)
+        assertEquals(1_000L, currentTime)
     }
 }
