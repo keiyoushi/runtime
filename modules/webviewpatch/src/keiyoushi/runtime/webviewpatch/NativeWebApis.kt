@@ -43,7 +43,8 @@ import kotlin.system.measureTimeMillis
  * WebView was already loaded in this process when the apply began ([Entry] reads it once, before the first patch):
  * `"applied"` when nothing had loaded WebView (the next, and first, renderer gets the APIs), or
  * `"applied:next-renderer"` when it was already loaded (a renderer may be running and keeps the stock set; only
- * renderers launched from now on gain the APIs).
+ * renderers launched from now on gain the APIs). A WebView another source opens after that read and before the
+ * append, such as during a first dex scan, goes unnoticed: its renderer lacks the APIs under a plain `"applied"`.
  *
  * **Left off on purpose.** `InstalledApp` is never enabled: WebView registers no binder for it, so a page that
  * calls it kills the renderer (bad IPC). `WebShare` is enabled ONLY when the `no-binder-drop` patch is live in
