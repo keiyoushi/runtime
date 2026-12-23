@@ -25,8 +25,8 @@ import kotlinx.coroutines.Job
  *  - `"failed:<detail>"` — the patch is known but could not be applied here.
  *  - `"unknown"` — this runtime doesn't know the id.
  *
- * [applyAll] carries the same outcomes as structured [Bundle] fields instead; see its documentation and the
- * key and value constants on [Companion].
+ * [WebViewPatchesV2.applyAll] carries the same outcomes as structured [Bundle] fields instead; see its
+ * documentation and the key and value constants on [WebViewPatchesV2.Companion].
  */
 interface WebViewPatches : RuntimeContract {
 
@@ -39,6 +39,17 @@ interface WebViewPatches : RuntimeContract {
      */
     @Throws(Exception::class)
     suspend fun apply(id: String, context: Context, runJob: Job?): String
+}
+
+/**
+ * The `webviewpatch` module's api-2 contract: [applyAll], the typed batch form of [WebViewPatches.apply]. It is a
+ * contract in its own right, not an extension of [WebViewPatches], so the runtime's `Entry` can gain or lose it
+ * without touching a bind to [WebViewPatches]: an extension that needs only [WebViewPatches.apply] binds
+ * [WebViewPatches], and an `Entry` that predates [applyAll] still resolves there; an extension that needs the
+ * batch form binds [WebViewPatchesV2]. The runtime's `Entry` implements both. This mirrors `Demo`/`DemoV2` in the
+ * contract's own tests: a second contract that carries only the added function.
+ */
+interface WebViewPatchesV2 : RuntimeContract {
 
     /**
      * Applies several patches declared in [request] and returns their outcomes in a [Bundle].
