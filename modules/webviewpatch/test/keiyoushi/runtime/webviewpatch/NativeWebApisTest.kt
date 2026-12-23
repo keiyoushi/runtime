@@ -112,4 +112,10 @@ class NativeWebApisTest {
         // FileSystem has no upper bound, so it stays on past 160.
         assertTrue("FileSystem" in NativeWebApis.requestedFeatures(major = 161, multiProcess = true))
     }
+
+    @Test
+    fun `status is applied on a cold process and next-renderer when WebView was already loaded`() {
+        assertEquals("applied", blinkAppliedStatus(webViewAlreadyLoaded = false))
+        assertEquals("applied:next-renderer", blinkAppliedStatus(webViewAlreadyLoaded = true))
+    }
 }

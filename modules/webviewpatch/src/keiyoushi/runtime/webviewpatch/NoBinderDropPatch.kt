@@ -1,8 +1,10 @@
 package keiyoushi.runtime.webviewpatch
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import android.webkit.WebSettings
+import android.webkit.WebView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -18,10 +20,11 @@ import java.io.File
  * [hostUnsupportedReason] host guard, not the XRW survival state machine (see [NoBinderDrop]). It records the
  * live drop in [NoBinderDropState], which is the gate the renderer-side WebShare enable reads.
  *
- * **Timing.** The provider is warmed with [WebSettings.getDefaultUserAgent] (which maps the library and starts
- * Chromium but launches NO renderer), not by constructing a [android.webkit.WebView] — exactly as
- * [NativeWebApis] does — so that this patch, which [Entry] runs BEFORE `native-web-apis`, never launches the
- * spare renderer that would miss `native-web-apis`'s `--enable-blink-features` append.
+ * **Timing.** The provider is warmed with [WebView.getWebViewClassLoader] on API 28+ (and
+ * [WebSettings.getDefaultUserAgent] below 9), which maps the library WITHOUT constructing a
+ * [android.webkit.WebView], so without launching a renderer, exactly as [NativeWebApis] does. This patch, which
+ * [Entry] runs BEFORE `native-web-apis`, therefore never launches the spare renderer that would miss
+ * `native-web-apis`'s `--enable-blink-features` append.
  */
 internal object NoBinderDropPatch {
 
@@ -54,12 +57,21 @@ internal object NoBinderDropPatch {
         }
     }
 
-    // Starting the WebView provider maps libmonochrome into this process (so findWebViewLib can see it) and
-    // initialises Chromium, but reading the default user agent warms NO renderer — unlike constructing a
-    // WebView. Runs on the main thread, where WebView provider startup belongs. A host that can't start the
-    // provider falls through to findLib finding no library (a "failed:" status).
+    // Starting the WebView provider maps libmonochrome into this process (so findWebViewLib can see it), but warms
+    // NO renderer, unlike constructing a WebView. On API 28+ getWebViewClassLoader maps the library without
+    // starting Chromium's browser process; below 9, where that call does not exist, the default user agent forces
+    // provider startup. Runs on the main thread, where WebView provider startup belongs. A host that can't start
+    // the provider falls through to findLib finding no library (a "failed:" status).
     private suspend fun warmWebViewProvider(app: Context) {
-        withContext(Dispatchers.Main) { runCatching { WebSettings.getDefaultUserAgent(app) } }
+        withContext(Dispatchers.Main) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    WebView.getWebViewClassLoader()
+                } else {
+                    WebSettings.getDefaultUserAgent(app)
+                }
+            }
+        }
     }
 
     // Computed once per classloader: whether this host supports the in-process patch at all (ART/Dalvik,

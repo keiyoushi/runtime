@@ -4,12 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.util.Log
-import android.webkit.WebSettings
 import android.webkit.WebView
 import keiyoushi.lib.runtime.RuntimeHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.lang.reflect.Field
@@ -35,12 +35,15 @@ import kotlin.system.measureTimeMillis
  * status, and the APIs stay absent. It never throws to the caller.
  *
  * **Timing.** The switch reaches only renderers launched AFTER it is appended; a renderer already running keeps its
- * stock feature set. Mihon instantiates sources at app start, before any reader WebView navigates, and constructing a
- * WebView (with no navigation) maps the library and initialises the `CommandLine` without
- * launching a renderer. So an extension that opts in from its source init appends the switch before the first
- * renderer launches, and its own WebView — opened later — runs with the APIs. [enable] reports which case held:
- * `"applied"` when nothing had started Chromium before the call (the next, and first, renderer gets the APIs), or
- * `"applied:next-renderer"` when Chromium was already up (a renderer may be running and keeps the stock set; only
+ * stock feature set. Mihon instantiates sources at app start, before any reader WebView navigates, and
+ * [WebView.getWebViewClassLoader] maps the library and initialises the `CommandLine` without constructing a WebView,
+ * so without launching a renderer: a spare child process WebView may bind ahead of a real launch, but it carries no
+ * command line of its own and is sent one only when it is launched for real, after the append, so it too gets the
+ * switch. An extension that opts in from its source init therefore appends the switch before the first renderer
+ * launches, and its own WebView, opened later, runs with the APIs. The status [enable] reports is read from whether
+ * WebView was already loaded in this process when the apply began ([Entry] reads it once, before the first patch):
+ * `"applied"` when nothing had loaded WebView (the next, and first, renderer gets the APIs), or
+ * `"applied:next-renderer"` when it was already loaded (a renderer may be running and keeps the stock set; only
  * renderers launched from now on gain the APIs).
  *
  * **Left off on purpose.** `InstalledApp` is never enabled: WebView registers no binder for it, so a page that
@@ -82,11 +85,19 @@ internal object NativeWebApis {
 
     /**
      * Process-wide record that this process already appended the switch, with the list it appended. Lives in
-     * [RuntimeHost.state] so it survives a runtime hand-over: a second caller — or a newer runtime loaded
-     * mid-session — reads it and adopts instead of appending again. Value: the merged feature list (a [String],
+     * [RuntimeHost.state] so it survives a runtime hand-over: a second caller, or a newer runtime loaded
+     * mid-session, reads it and adopts instead of appending again. Value: the merged feature list (a [String],
      * the only kind of value the next runtime version can still read).
      */
     private const val APPLIED_KEY = "webviewpatch.blink.applied"
+
+    /**
+     * Process-wide record of the status the FIRST apply in this process returned (`"applied"` or
+     * `"applied:next-renderer"`). A later caller adopts this exact status rather than a plain `"applied"`, so it
+     * learns the same next-renderer caveat the first caller did. A [String], for the same cross-version reason as
+     * [APPLIED_KEY].
+     */
+    private const val STATUS_KEY = "webviewpatch.blink.status"
 
     // One native-web-apis apply runs at a time in this process.
     private val applyLock = Mutex()
@@ -171,24 +182,27 @@ internal object NativeWebApis {
 
     /**
      * Enables the native Blink web APIs for renderers launched from now on. Returns one of:
-     *  - `"applied"` — the switch is in the command line and nothing had started Chromium before the call, so the
-     *    next renderer (the caller's own WebView, opened after this returns) runs with the APIs.
-     *  - `"applied:next-renderer"` — the switch is in the command line, but Chromium was already running, so a
-     *    renderer already up keeps the stock set; only renderers launched after this call gain the APIs.
-     *  - `"unsupported:<detail>"` — this host has no reachable WebView `CommandLine`; nothing was appended.
-     *  - `"failed:<detail>"` — the switch could not be appended here.
+     *  - `"applied"`: the switch is in the command line and WebView wasn't loaded in this process before the call, so
+     *    no renderer is up and the next one (the caller's own WebView, opened after this returns) has the APIs.
+     *  - `"applied:next-renderer"`: the switch is in the command line, but WebView was already loaded, so a renderer
+     *    may be up and keeps the stock set; only renderers launched after this call gain the APIs.
+     *  - `"unsupported:<detail>"`: this host has no reachable WebView `CommandLine`; nothing was appended.
+     *  - `"failed:<detail>"`: the switch could not be appended here.
      *
      * Never throws (except [CancellationException]); every other failure maps to a `failed:` status.
      */
-    suspend fun enable(context: Context): String {
+    suspend fun enable(context: Context, webViewAlreadyLoaded: Boolean): String {
         val app = context.applicationContext
         return try {
-            // doEnable reads the cache, scans the WebView dex and writes the cache on Dispatchers.IO, then does
-            // every WebView and CommandLine touch (the provider probe, the read, the append) on Dispatchers.Main,
-            // so no such step races a renderer launch; the applied-flag read and the single-flight lock are
-            // thread-safe on their own. Fail-safe: any Throwable but CancellationException is a status.
-            singleFlightApply(applyLock, { app.isAlreadyApplied() }) {
-                doEnable(app)
+            // Adopt the first apply's status if this process already applied: a later caller (or a newer runtime
+            // loaded mid-session) gets the same next-renderer caveat, not a plain "applied". Checked before the
+            // lock for the common adopt case, and again under it so a caller that waited behind the one that
+            // applied sees the stored status instead of applying twice. doEnable reads the cache, scans the dex
+            // and writes the cache on Dispatchers.IO and does every WebView/CommandLine touch on Dispatchers.Main,
+            // so no step races a renderer launch. Fail-safe: any Throwable but CancellationException is a status.
+            appliedStatus()?.let { return it }
+            applyLock.withLock {
+                appliedStatus() ?: doEnable(app, webViewAlreadyLoaded)
             }
         } catch (c: CancellationException) {
             throw c
@@ -198,14 +212,17 @@ internal object NativeWebApis {
         }
     }
 
-    private fun Context.isAlreadyApplied(): Boolean = RuntimeHost.state[APPLIED_KEY] is String
+    /** The status the first apply in this process stored, or null when nothing has applied here yet. */
+    private fun appliedStatus(): String? = RuntimeHost.state[STATUS_KEY] as? String
 
-    // The cache read/write and the dex scan/locate are pure file I/O and parse — they touch no live WebView or
-    // CommandLine state — and run on Dispatchers.IO so a multi-dex scan never blocks the main thread. Every
-    // WebView/CommandLine touch (the provider probe, the init read, the reflection confirm against WebView's
-    // classloader and the append) then runs on Dispatchers.Main, so no such step races a renderer launch
-    // (see [enable]). The floor gate stays before any scanning. Cancellation propagates at each withContext.
-    private suspend fun doEnable(app: Context): String {
+    // The cache read/write and the dex scan/locate are pure file I/O and parse (they touch no live WebView or
+    // CommandLine state) and run on Dispatchers.IO so a multi-dex scan never blocks the main thread. Every
+    // WebView/CommandLine touch (the reflection confirm against WebView's classloader, which also loads the
+    // provider, and the append) then runs on Dispatchers.Main, with no suspension between the provider load and
+    // the append, so no such step races a renderer launch (see [enable]). [webViewAlreadyLoaded] is the pre-apply
+    // library state [Entry] read before the first patch; the floor gate stays before any scanning. Cancellation
+    // propagates at each withContext.
+    private suspend fun doEnable(app: Context, webViewAlreadyLoaded: Boolean): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             return "unsupported:requires Android 9+ for the WebView classloader"
         }
@@ -230,22 +247,11 @@ internal object NativeWebApis {
         } ?: return "unsupported:WebView CommandLine unavailable on this build"
 
         return withContext(Dispatchers.Main) {
-            // Best-effort read BEFORE warming: whether Chromium had already started (so a renderer may be
-            // running). Before the WebView provider is loaded, its CommandLine class may not resolve yet; that
-            // itself means nothing had started it, so a miss reads as not-initialised rather than a failure.
-            val wasInitialized = runCatching {
-                commandLineClass(located.className)?.let { CommandLineAccess.of(it, located.era)?.isInitialized() }
-            }.getOrNull() ?: false
-
-            // Start the WebView provider (so its CommandLine and classloader are available) WITHOUT constructing a
-            // WebView: constructing one warms a spare renderer, which — launched before the switch is appended —
-            // would be the renderer a later WebView reuses, missing the switch. Reading the default user agent
-            // forces provider startup but warms no renderer. A host that can't start the provider falls through to
-            // the CommandLine-not-initialised failure.
-            runCatching { WebSettings.getDefaultUserAgent(app) }
-
-            // Confirm the located class by reflection, re-resolving its members by signature. If a cached class no
-            // longer confirms (e.g. a stale entry from an older locator), drop it and rescan the APK once (on IO).
+            // Confirm the located class by reflection, re-resolving its members by signature. Loading the class
+            // through [commandLineClass] calls WebView.getWebViewClassLoader, which creates the provider, maps the
+            // library and switches CommandLine to native WITHOUT constructing a WebView, so without launching a
+            // renderer: every touch the append needs, and nothing more. If a cached class no longer confirms (e.g.
+            // a stale entry from an older locator), drop it and rescan the APK once (on IO), before the append.
             var resolved = located
             var access = openAccess(resolved)
             if (access == null && cached != null) {
@@ -258,12 +264,6 @@ internal object NativeWebApis {
             }
             access ?: return@withContext "unsupported:unrecognised CommandLine shape"
             if (!access.isInitialized()) return@withContext "failed:WebView CommandLine not initialised"
-
-            // Cache the class only once it has confirmed, and only when the entry is new — a fresh scan, or a
-            // rescan after a cached entry failed to confirm (both leave fromCache false). A confirmed cache hit is
-            // unchanged, so rewriting the file would only churn it on every cold start. The write is file I/O, so
-            // it runs on IO; it already swallows its own failures, so it never blocks the append below.
-            if (!fromCache) withContext(Dispatchers.IO) { writeCachedCommandLine(app, resolved) }
 
             val locateSource = if (fromCache) "cached" else "scanned in $scanMs ms"
             Log.i(TAG, "located CommandLine ${resolved.className} (era ${resolved.era.name}, $locateSource)")
@@ -282,9 +282,17 @@ internal object NativeWebApis {
                 return@withContext "failed:append did not take"
             }
 
+            val status = blinkAppliedStatus(webViewAlreadyLoaded)
             RuntimeHost.state[APPLIED_KEY] = merged
-            Log.i(TAG, "enabled blink features (multiProcess=$multiProcess, wasInitialized=$wasInitialized): $merged")
-            if (wasInitialized) "applied:next-renderer" else "applied"
+            RuntimeHost.state[STATUS_KEY] = status
+            // Cache the located class only AFTER the append, and only for a fresh scan or a rescan (fromCache
+            // false). Writing it earlier hands the main thread to IO between the provider load and the append, and
+            // a WebView opened by another source in that gap would launch the renderer without the switch. A
+            // confirmed cache hit is unchanged, so rewriting it would only churn the file on every cold start. The
+            // write swallows its own failures, so a cache miss never undoes the applied switch.
+            if (!fromCache) withContext(Dispatchers.IO) { writeCachedCommandLine(app, resolved) }
+            Log.i(TAG, "enabled blink features (multiProcess=$multiProcess, webViewAlreadyLoaded=$webViewAlreadyLoaded): $merged")
+            status
         }
     }
 
@@ -517,6 +525,13 @@ internal object NativeWebApis {
         }
     }
 }
+
+/**
+ * The status an apply reports, read from whether WebView was already loaded in this process when it began. The
+ * library not being mapped yet means no renderer could have launched, so the next (and first) renderer gets the
+ * switch: `"applied"`. Otherwise one may already be running and keeps the stock set: `"applied:next-renderer"`.
+ */
+internal fun blinkAppliedStatus(webViewAlreadyLoaded: Boolean): String = if (webViewAlreadyLoaded) "applied:next-renderer" else "applied"
 
 /**
  * Merges [requested] Blink feature names into [existing] (a comma-separated `--enable-blink-features` value, or
