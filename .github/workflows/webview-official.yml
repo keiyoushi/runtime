@@ -8,7 +8,7 @@ name: WebView official channel check
 # adder in each libwebviewchromium.so), the no-binder drop (exactly one navigator.share patch site in each
 # arm64 and arm32 M130+ .so), and native-web-apis (the CommandLine class located in each APK's dex with
 # SupportLibReflectionUtil still present, and every --enable-blink-features name — including WebShare — still
-# in the .so). A failure means a verified official build was fetched and a patch no longer applies to it.
+# shipped on Android in Chromium's feature list at that build's version tag). A failure means a verified official build was fetched and a patch no longer applies to it.
 # Without the token (fork PRs, or not yet configured) the job skips with a notice and passes. See
 # CONTRIBUTING.md.
 

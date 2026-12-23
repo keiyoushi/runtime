@@ -120,11 +120,12 @@ GitHub REST API with a fine-grained **Contents: Read-only** token (secret `WEBVI
 the manifest and every lib and dex asset, verifies each asset's SHA-256 against the manifest, and runs the
 locator gates for all three patches: the X-Requested-With adder (`OfficialCheckTest`), the no-binder drop site
 on each arm64 and arm32 M130+ lib (`NoBinderLocatorTest`), and the native-web-apis `CommandLine` dex locate
-with `SupportLibReflectionUtil` still present, plus every `--enable-blink-features` name including WebShare
-(`CommandLineLocatorTest`, `FeatureNameDriftTest`). Because the builds are already Play-signed and fully
+with `SupportLibReflectionUtil` still present (`CommandLineLocatorTest`). `FeatureNameDriftTest` checks every
+`--enable-blink-features` name, including WebShare, against Chromium's `runtime_enabled_features.json5` at the
+build's version tag, read from the public GitHub mirror. Because the builds are already Play-signed and fully
 verified upstream and SHA-256-checked here, there is no signer-pin or mirror-trust logic. The job fails when a
 verified official build is fetched and a patch no longer applies to it: the adder gone, no clean no-binder
-site, the `CommandLine` class not located, or a feature name gone. That is an early warning that a new WebView
+site, the `CommandLine` class not located, or a feature no longer shipped on Android. That is an early warning that a new WebView
 may stop patching. A download or API error, or a SHA-256 mismatch, is also a failure (it is our own repo). A
 manifest older than three days raises a warning annotation but does not fail. **Fork PRs skip the check**: the
 secret is not available to them, so the script exits with a notice and the job passes. Run it locally against

@@ -25,8 +25,10 @@ android {
                 // <build>/wv.apk). Unset in a normal build, so CommandLineLocatorTest's corpus tests skip.
                 "nativewebapis.webview-dex",
                 "nativewebapis.webview-apks",
-                // The native-web-apis feature-name drift matrix: a dir of <build>/*.so. Unset in a normal build,
-                // so FeatureNameDriftTest skips. The daily job points it at the verified official-channel libs.
+                // The native-web-apis feature drift matrix: a dir of <version>.json5 (Chromium's
+                // runtime_enabled_features.json5 at that tag), and a dir of <build>/*.so for its warn-only switch
+                // check. Unset in a normal build, so FeatureNameDriftTest's matrix skips.
+                "nativewebapis.blink-features",
                 "nativewebapis.webview-libs",
             ).forEach { prop ->
                 System.getProperty(prop)?.takeIf { it.isNotBlank() }?.let { test.systemProperty(prop, it) }

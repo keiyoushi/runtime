@@ -9,8 +9,9 @@
 #     M130+ (NoBinderLocatorTest.officialBuildsLocateExactlyOneSite).
 #   * native-web-apis (--enable-blink-features, reflection patch): the CommandLine dex locator must resolve
 #     exactly one class per build with the SupportLibReflectionUtil loader-boundary class still present
-#     (CommandLineLocatorTest), and every Blink feature name the patch enables — the multiprocess set plus
-#     WebShare (the one the no-binder drop unlocks) — must still exist in each .so (FeatureNameDriftTest).
+#     (CommandLineLocatorTest), and every Blink feature the patch enables on a build's version — the multiprocess
+#     set plus WebShare (the one the no-binder drop unlocks) — must be declared, and shipped on Android, in
+#     Chromium's runtime_enabled_features.json5 at that version's tag (FeatureNameDriftTest).
 #
 # The builds come from the private repo hazptr/webview-builds, which a maintainer's fetcher keeps current:
 # it pulls each channel's WebView from Google Play, verifies it in full (apksigner: one signer, v2/v3 and the
@@ -25,7 +26,8 @@
 # verifies each asset's SHA-256 against the manifest, lays the verified .so files out under -Dxrw.official-libs
 # (and -Dnativewebapis.webview-libs, same dir) for OfficialCheckTest / FeatureNameDriftTest, and lays the
 # verified dex out under -Dnativewebapis.webview-dex as <versionName>-<channel>-<profile>/classes*.dex for
-# CommandLineLocatorTest. The builds are already signature-verified by the fetcher and SHA-256-verified here,
+# CommandLineLocatorTest. Chromium's feature list at each build's version tag comes from the public GitHub
+# mirror (no token) and goes under -Dnativewebapis.blink-features as <versionName>.json5. The builds are already signature-verified by the fetcher and SHA-256-verified here,
 # so there is no signer-pin or mirror-trust logic: this is our own repo, so a download error or a SHA-256
 # mismatch is a hard failure, not a skip.
 #
@@ -40,10 +42,12 @@
 #                                                         unpatched build kills the renderer). Done by gradle.
 #   * the CommandLine locator resolving zero/ambiguous, members not resolvable, or SupportLibReflectionUtil
 #     gone, in a verified dex                          -> FAIL. Done by gradle.
-#   * a --enable-blink-features name gone from a .so    -> FAIL (includes WebShare). Done by gradle.
+#   * no feature list at a build's version tag         -> FAIL (nothing would be checked).
+#   * a --enable-blink-features name not in that list, or not shipped on Android there
+#                                                      -> FAIL (includes WebShare). Done by gradle.
 #   * a WebView --disable-* switch gone from a .so      -> ::warning:: (weak signal), NOT a failure. By gradle.
-#   The source-at-tag drift checks (exact disable list, interface binders, the renderer enable-blink-features
-#   copy) are not reliable from the .so/dex artefacts and are left out here.
+#   The other source-at-tag drift checks (exact disable list, interface binders, the renderer
+#   enable-blink-features copy) are left out here.
 #
 # Usage:
 #   webview-official-check.sh                       all channels, fetch + verify + run
@@ -55,7 +59,8 @@
 #
 # Env: WEBVIEW_BUILDS_TOKEN (or GH_TOKEN) the read-only token; WEBVIEW_BUILDS_REPO (default hazptr/webview-builds),
 #      GH_API (default https://api.github.com), GRADLE (default ./gradlew), OUTDIR (default <repo>/.official-libs),
-#      DEXDIR (default <repo>/.official-dex), STALE_DAYS (default 3), PACE seconds between API calls (default 1).
+#      DEXDIR (default <repo>/.official-dex), CHROMIUM_RAW (default the Chromium mirror on
+#      raw.githubusercontent.com), STALE_DAYS (default 3), PACE seconds between API calls (default 1).
 set -euo pipefail
 
 TOKEN=${WEBVIEW_BUILDS_TOKEN:-${GH_TOKEN:-}}
@@ -68,7 +73,9 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 OUTDIR=${OUTDIR:-$REPO/.official-libs}
 DEXDIR=${DEXDIR:-$REPO/.official-dex}
+CHROMIUM_RAW=${CHROMIUM_RAW:-https://raw.githubusercontent.com/chromium/chromium}
 META="$OUTDIR/meta.tsv"
+FEATURES="$OUTDIR/blink-features"
 MANIFESTS="$OUTDIR/manifests"
 
 channels="stable beta canary"
@@ -244,6 +251,24 @@ do_channel_dex() {
   done
 }
 
+# Lay out Chromium's feature list at the version tag of every verified lib, for FeatureNameDriftTest.
+do_features() {
+  local version target
+  [ "$do_fetch" -eq 0 ] || rm -rf "$FEATURES"
+  mkdir -p "$FEATURES"
+  while IFS= read -r version; do
+    target="$FEATURES/$version.json5"
+    if [ "$do_fetch" -eq 1 ]; then
+      curl -fsSL --retry 3 --retry-delay "$PACE" -o "$target" \
+        "$CHROMIUM_RAW/$version/third_party/blink/renderer/platform/runtime_enabled_features.json5" \
+        || { echo "ERROR: no Blink feature list at the Chromium tag $version" >&2; exit 1; }
+    elif [ ! -f "$target" ]; then
+      echo "ERROR: --no-fetch but $target is missing" >&2; exit 1
+    fi
+    echo "   Blink feature list for $version"
+  done < <(cut -f3 "$META" | sort -u)
+}
+
 # Lay out pre-extracted .so files (local mode): any libwebviewchromium.so under DIR becomes a gating row,
 # labelled by its parent directory. No token, no verification — for local lib / negative tests.
 do_local() {
@@ -292,12 +317,19 @@ main() {
   # (it is -D gated), so fail here. Local-dir mode lays out no dex by design and is exempt.
   [ -n "$local_dir" ] || [ "$dexsets" -gt 0 ] || { echo "ERROR: no dex laid out" >&2; exit 1; }
 
+  # Local-dir libs carry no version, so there is no tag to read the feature list at; the test skips.
+  local features=()
+  if [ -z "$local_dir" ]; then
+    do_features
+    features=(-Dnativewebapis.blink-features="$FEATURES")
+  fi
+
   if [ "$run_gradle" -eq 0 ]; then echo "--no-run: layout only"; exit 0; fi
 
   # Gate on every official-channel check: the XRW adder (OfficialCheckTest), the no-binder drop locator over
   # each arm64/arm32 lib (NoBinderLocatorTest.officialBuildsLocateExactlyOneSite), the native-web-apis
   # CommandLine dex locator + SupportLibReflectionUtil (CommandLineLocatorTest), and the --enable-blink-features
-  # feature-name drift including WebShare + the warn-only disable-switch check (FeatureNameDriftTest).
+  # feature drift including WebShare + the warn-only disable-switch check (FeatureNameDriftTest).
   # NoBinderLocatorTest's build-matrix methods are gated on -Dxrw.webview-builds (unset here) and skip; its
   # synthetic/fail-closed and oracle-pin methods run too (fast, no I/O).
   exec "$GRADLE" :modules:webviewpatch:testDebugUnitTest --rerun-tasks \
@@ -308,6 +340,7 @@ main() {
     -Dxrw.official-libs="$OUTDIR" \
     -Dnativewebapis.webview-dex="$DEXDIR" \
     -Dnativewebapis.webview-libs="$OUTDIR" \
+    "${features[@]}" \
     --console=plain
 }
 

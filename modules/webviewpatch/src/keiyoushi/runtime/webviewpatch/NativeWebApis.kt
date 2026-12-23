@@ -188,9 +188,7 @@ internal object NativeWebApis {
     /**
      * The features to enable on a WebView of major [major], given whether it is [multiProcess] and whether the
      * `no-binder-drop` patch is live ([noBinderApplied], default false keeps `WebShare` off unless the browser side
-     * is in place). A feature is in when [major] falls within its range and its gate holds. The feature-name drift
-     * check passes `major = Int.MAX_VALUE` to reach every feature whose range has no upper bound, so a recent,
-     * high-floor feature is still covered.
+     * is in place). A feature is in when [major] falls within its range and its gate holds.
      */
     internal fun requestedFeatures(major: Int, multiProcess: Boolean, noBinderApplied: Boolean = false): List<String> = FEATURES.filter { f ->
         major >= f.since && major <= f.until && when (f.gate) {
