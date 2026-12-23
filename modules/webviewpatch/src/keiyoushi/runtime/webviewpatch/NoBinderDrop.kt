@@ -41,7 +41,8 @@ internal interface NoBinderOps {
  * re-check):
  *  - the per-device [GiveUp] flag is checked FIRST: a device whose `/proc/self/mem` writes keep being refused
  *    has given up locally (the same guard the XRW patch uses, tracked by this patch's own flag in its own
- *    [store]), and nothing is written;
+ *    [store]), and nothing is written; nor is it when the XRW patch has given up on the device
+ *    ([headerPatchGaveUp]), since it writes the same library the same way;
  *  - a non-arm64/arm32 ABI, or any locator no-match (an unsupported WebView era on either ABI), returns an
  *    `"unsupported:…"` status and writes nothing;
  *  - the located site must still carry its shape-verified 16-byte window live before the patch is written;
@@ -64,7 +65,8 @@ internal interface NoBinderOps {
 internal class NoBinderDrop(
     private val ops: NoBinderOps,
     private val store: KvStore,
-    private val version: Int = LOCATOR_VERSION,
+    private val headerPatchGaveUp: () -> Boolean = { false },
+    private val version: Int = NOBINDER_LOCATOR_VERSION,
 ) {
 
     /**
@@ -73,9 +75,9 @@ internal class NoBinderDrop(
      * shape-verified, live-window-confirmed site, and never once [GiveUp] has disabled the device.
      */
     fun apply(): String {
-        // Per-device give-up FIRST, shared reasoning with the XRW patch: a device that keeps refusing the write
-        // has given up locally, so write nothing here either.
-        if (GiveUp.isDisabled(store, version)) return "failed:no-binder drop disabled on this device"
+        // Per-device give-up FIRST: this patch's own (the kernel keeps refusing the write), or the header
+        // patch's (three builds died on this device after an in-process write, so it tolerates none).
+        if (GiveUp.isDisabled(store, version) || headerPatchGaveUp()) return "failed:no-binder drop disabled on this device"
 
         val lib = ops.findLib() ?: return "failed:WebView library not mapped yet"
         // An unsupported ABI (x86/x86_64/other) is covered neither here nor by the locator; arm64 and arm32
@@ -89,8 +91,10 @@ internal class NoBinderDrop(
         val cached = knownSha?.let { store.get(SHA_PREFIX + it) }
         when {
             cached == null -> Unit // fresh build, or sha not resolved yet: map, hash and locate below
-            cached.startsWith(NoBinderSite.PREFIX) ->
-                NoBinderSite.parse(cached)?.let { return cachedApply(lib, it) } // a corrupt record re-locates
+            // A site an older locator found is located again, and a corrupt record too.
+            cached.startsWith(NoBinderSite.PREFIX) -> if (stateStamp(cached) >= version) {
+                NoBinderSite.parse(stateName(cached))?.let { return cachedApply(lib, it) }
+            }
             stateName(cached) == NOMATCH && !negativeStateStale(cached, version) ->
                 return "unsupported:${unsupportedDetail(lib.abi, null)}"
             stateName(cached) == BLOCKLISTED && !negativeStateStale(cached, version) ->
@@ -116,7 +120,7 @@ internal class NoBinderDrop(
         }
         // site non-null implies the locator emitted; these are the matching non-null fields of that emit.
         val record = NoBinderSite(site, result.verifyVa!!, result.verifyHex!!, result.patchHex!!)
-        val status = applySite(lib, record) { store.put(SHA_PREFIX + sha, record.encode()) }
+        val status = applySite(lib, record) { store.put(SHA_PREFIX + sha, stampState(record.encode(), version)) }
         if (status == REFUSED) {
             // A refused write is deterministic for this build (hardened proc_mem), not an ambiguous crash:
             // blocklist it and count it toward the per-device give-up at once, exactly like the XRW patch.
@@ -163,6 +167,13 @@ internal class NoBinderDrop(
         private const val REFUSED = "failed:kernel refused the write"
     }
 }
+
+/**
+ * Decision version of [NoBinderLocator], stamped on every cached site, no-match and blocklist entry. Bump it
+ * whenever the locator's decisions change, so a build decided by an older one is located again. Pin the new
+ * version in `NoBinderLocatorTest`.
+ */
+internal const val NOBINDER_LOCATOR_VERSION = 1
 
 /** A located no-binder site cached per build: the patch site, its verify window and the bytes to write. */
 internal data class NoBinderSite(val site: Long, val verifyVa: Long, val verifyHex: String, val patchHex: String) {

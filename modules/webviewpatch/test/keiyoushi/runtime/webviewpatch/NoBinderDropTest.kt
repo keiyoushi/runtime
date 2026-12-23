@@ -211,6 +211,34 @@ class NoBinderDropTest {
     }
 
     @Test
+    fun `a device the header patch gave up on is left alone`() {
+        val headerStore = MemKv()
+        repeat(GiveUp.THRESHOLD) { GiveUp.recordBlocklisted(headerStore, "sha$it") }
+        val ops = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
+        ops.seed(loadBase + 0x1000L, window)
+        val drop = NoBinderDrop(ops, MemKv(), headerPatchGaveUp = { GiveUp.isDisabled(headerStore) })
+        assertTrue(drop.apply().startsWith("failed:"))
+        assertEquals(0, ops.locateCalls)
+        assertTrue(ops.writes.isEmpty())
+    }
+
+    @Test
+    fun `a site an older locator cached is located again`() {
+        val store = MemKv()
+        val old = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
+        old.seed(loadBase + 0x1000L, window)
+        assertEquals("applied", NoBinderDrop(old, store, version = 1).apply())
+
+        // The newer locator puts the site elsewhere: the old one must not be written again.
+        val new = FakeOps(locateResult = NoBinderResult.emit(0x2000L, window, retPatch, 0x2000L, "standalone"))
+        new.seed(loadBase + 0x1000L, window)
+        new.seed(loadBase + 0x2000L, window)
+        assertEquals("applied", NoBinderDrop(new, store, version = 2).apply())
+        assertEquals(1, new.locateCalls)
+        assertEquals(listOf((loadBase + 0x2000L) to retPatch), new.writes)
+    }
+
+    @Test
     fun `a refused write blocklists the build so a later apply writes nothing`() {
         val store = MemKv()
         val first = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))

@@ -26,7 +26,9 @@ internal object XrwStripper {
     enum class Outcome { SETTLED, NO_LIB }
 
     private const val TAG = "XrwStripper"
-    private const val STORE_FILE = "keiyoushi-webview-xrw.properties"
+
+    /** The persistent per-build store in the app's `filesDir`. [NoBinderDropPatch] reads its device give-up. */
+    const val STORE_FILE = "keiyoushi-webview-xrw.properties"
 
     /**
      * Builds the engine over the real seams for [app]. The persistent store shares the process lock with the

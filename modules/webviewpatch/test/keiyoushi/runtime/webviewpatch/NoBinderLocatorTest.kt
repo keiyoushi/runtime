@@ -298,13 +298,6 @@ class NoBinderLocatorTest {
 }
 
 /**
- * The no-binder oracle is append-only, like the XRW one. Each version pins the decisions of the rows that
- * existed when it was cut: changing what an existing build gets needs a new version (and its pin), while a
- * new build's row needs none.
- */
-private const val NOBINDER_LOCATOR_VERSION = 1
-
-/**
  * The drop's supported floor for the official-channel check: every arm64-v8a AND armeabi-v7a Play build at or
  * above this milestone must locate exactly one site. M130 is the first era the daily channels carry (stable is
  * far past it); below it the corpus still emits from M120 (arm32 from M100), but the official check only gates
@@ -312,7 +305,11 @@ private const val NOBINDER_LOCATOR_VERSION = 1
  */
 private const val NO_BINDER_FLOOR = 130
 
-/** Per [NOBINDER_LOCATOR_VERSION]: how many leading oracle rows it pins, and the hash of their decisions. */
+/**
+ * Per [NOBINDER_LOCATOR_VERSION]: how many leading oracle rows it pins, and the hash of their decisions. The
+ * oracle is append-only, like the XRW one: changing what an existing build gets needs a new version (and its
+ * pin), while a new build's row needs none.
+ */
 private val DECISION_PINS = mapOf(
     1 to (82 to "02956c3111d5f860c5f30b138e5780ee5e98237d3bbfcd99202bedc8532c4b81"),
 )

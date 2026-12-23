@@ -45,7 +45,9 @@ internal object NoBinderDropPatch {
             singleFlightApply(RuntimeSharedState.noBinderApplyLock, { NoBinderDropState.isApplied() }) {
                 warmWebViewProvider(app)
                 val store = FileKvStore(File(app.filesDir, STORE_FILE), RuntimeSharedState.lock)
-                val status = withContext(Dispatchers.IO) { NoBinderDrop(AndroidNoBinderOps(), store).apply() }
+                val headerStore = FileKvStore(File(app.filesDir, XrwStripper.STORE_FILE), RuntimeSharedState.lock)
+                val drop = NoBinderDrop(AndroidNoBinderOps(), store, headerPatchGaveUp = { GiveUp.isDisabled(headerStore) })
+                val status = withContext(Dispatchers.IO) { drop.apply() }
                 if (status == "applied") NoBinderDropState.markApplied()
                 status
             }
