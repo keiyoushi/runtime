@@ -106,48 +106,68 @@ internal object NativeWebApis {
     /** A top-level `classes.dex` / `classes<n>.dex` entry of an APK (the dex the scan reads). */
     private val DEX_ENTRY = Regex("""classes\d*\.dex""")
 
+    /** How a feature is gated on the host, beyond its WebView version range. */
+    private enum class Gate { ALWAYS, MULTIPROCESS, NO_BINDER }
+
     /**
-     * Blink runtime features enabled on every supported WebView. `InstalledApp` is deliberately absent (see the
-     * class note), and `WebShare` is added by [requestedFeatures] only when the `no-binder-drop` patch is live.
-     * `SharedWorker` and `FileSystem` are added by [requestedFeatures] only when the WebView is multiprocess.
+     * One Blink runtime feature the patch can turn back on: its [name], the inclusive WebView major range it is
+     * enabled over ([since]..[until]) and the host condition it needs ([gate]).
      */
-    private val BASE_FEATURES = listOf(
-        "Notifications",
-        "PushMessaging",
-        "ScriptedSpeechSynthesis",
-        "Presentation",
-        "RemotePlayback",
-        "MediaSession",
-        "WebBluetooth",
-        "WebUSB",
-        "Serial",
-        "WebXR",
-        "DevicePosture",
-        "ViewportSegments",
+    private class BlinkFeature(
+        val name: String,
+        val since: Int = MIN_WEBVIEW_MAJOR,
+        val until: Int = Int.MAX_VALUE,
+        val gate: Gate = Gate.ALWAYS,
     )
 
     /**
-     * Enabled only on a multiprocess WebView (see the class note): `SharedWorker` is single-process-unsafe, and
-     * `FileSystem` was disabled for a missing API binding — both kept behind the multiprocess gate conservatively.
+     * The catalog of features the `"native-web-apis"` patch can enable. One floor for all of them would turn a
+     * feature on in builds where Chrome for Android has not shipped it yet, letting a page tell it is not Chrome; so
+     * each feature carries the first Chrome-for-Android major that exposes it ([BlinkFeature.since], from that tag's
+     * `runtime_enabled_features.json5`) and, when WebView later refuses it, the last major that still accepts it
+     * ([BlinkFeature.until]). Gating beyond the range:
+     *  - [Gate.ALWAYS]: every supported build in range.
+     *  - [Gate.MULTIPROCESS]: only when WebView runs its renderers out of process. `SharedWorker` is
+     *    single-process-unsafe, and `FileSystem` was disabled for a missing API binding, not for the process model;
+     *    both stay behind this gate conservatively.
+     *  - [Gate.NO_BINDER]: only when the `no-binder-drop` browser-side patch is live in this process (see the class
+     *    note and [NoBinderDropState]); without it a gesture-driven `navigator.share()` would kill the renderer.
+     *
+     * `InstalledApp` is deliberately absent (WebView registers no binder; a call kills the renderer). `SharedWorker`
+     * is capped at 160: from 161 `AwContentBrowserClient::AllowSharedWorker` refuses every shared worker.
      */
-    private val MULTIPROCESS_FEATURES = listOf("SharedWorker", "FileSystem")
+    private val FEATURES = listOf(
+        BlinkFeature("Notifications"),
+        BlinkFeature("PushMessaging"),
+        BlinkFeature("ScriptedSpeechSynthesis"),
+        BlinkFeature("Presentation"),
+        BlinkFeature("RemotePlayback"),
+        BlinkFeature("MediaSession"),
+        BlinkFeature("WebBluetooth"),
+        BlinkFeature("WebUSB"),
+        BlinkFeature("Serial", since = 141),
+        BlinkFeature("WebXR"),
+        BlinkFeature("DevicePosture", since = 132),
+        BlinkFeature("ViewportSegments", since = 138),
+        BlinkFeature("SharedWorker", since = 148, until = 160, gate = Gate.MULTIPROCESS),
+        BlinkFeature("FileSystem", gate = Gate.MULTIPROCESS),
+        BlinkFeature("WebShare", gate = Gate.NO_BINDER),
+    )
 
     /**
-     * Enabled only when the `no-binder-drop` browser-side patch is live in this process (see the class note and
-     * [NoBinderDropState]). Without the drop, enabling this would route a gesture-driven `navigator.share()` into
-     * the renderer-killing bad-message path, so it is gated on the drop and never enabled on its own.
+     * The features to enable on a WebView of major [major], given whether it is [multiProcess] and whether the
+     * `no-binder-drop` patch is live ([noBinderApplied], default false keeps `WebShare` off unless the browser side
+     * is in place). A feature is in when [major] falls within its range and its gate holds. The feature-name drift
+     * check passes `major = Int.MAX_VALUE` to reach every feature whose range has no upper bound, so a recent,
+     * high-floor feature is still covered.
      */
-    private val NO_BINDER_FEATURES = listOf("WebShare")
-
-    /**
-     * The features to enable on this host: the base set, plus the two single-process-unsafe ones when
-     * [multiProcess], plus `WebShare` when [noBinderApplied] (the `no-binder-drop` patch is live, so the
-     * renderer-side enable is safe). Default [noBinderApplied] = false keeps `WebShare` off unless the browser
-     * side is in place.
-     */
-    internal fun requestedFeatures(multiProcess: Boolean, noBinderApplied: Boolean = false): List<String> = BASE_FEATURES +
-        (if (multiProcess) MULTIPROCESS_FEATURES else emptyList()) +
-        (if (noBinderApplied) NO_BINDER_FEATURES else emptyList())
+    internal fun requestedFeatures(major: Int, multiProcess: Boolean, noBinderApplied: Boolean = false): List<String> = FEATURES.filter { f ->
+        major >= f.since && major <= f.until && when (f.gate) {
+            Gate.ALWAYS -> true
+            Gate.MULTIPROCESS -> multiProcess
+            Gate.NO_BINDER -> noBinderApplied
+        }
+    }.map { it.name }
 
     /**
      * Enables the native Blink web APIs for renderers launched from now on. Returns one of:
@@ -251,7 +271,7 @@ internal object NativeWebApis {
             val multiProcess = access.isMultiProcess() ?: false
             // WebShare is added only when the no-binder-drop browser-side patch is live in this process (Entry
             // applies it before native-web-apis); without the drop a share() would kill the renderer.
-            val requested = requestedFeatures(multiProcess, NoBinderDropState.isApplied())
+            val requested = requestedFeatures(major, multiProcess, NoBinderDropState.isApplied())
             val existing = access.getSwitchValue(SWITCH)
             val merged = mergeBlinkFeatures(existing, requested)
             access.appendSwitchWithValue(SWITCH, merged)

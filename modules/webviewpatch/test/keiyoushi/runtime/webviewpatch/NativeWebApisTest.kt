@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The host-independent logic of the `"native-web-apis"` patch ([NativeWebApis]): which features it asks for, and
- * how it merges them into any existing `--enable-blink-features` value. The reflection and WebView parts are
- * exercised on a device (see work/webview-native-apis/patch.md).
+ * The host-independent logic of the `"native-web-apis"` patch ([NativeWebApis]): which features it asks for on a
+ * given WebView major, and how it merges them into any existing `--enable-blink-features` value. The reflection and
+ * WebView parts are exercised on a device (see work/webview-native-apis/patch.md).
  */
 class NativeWebApisTest {
 
@@ -42,8 +42,8 @@ class NativeWebApisTest {
 
     @Test
     fun `multiprocess adds SharedWorker and FileSystem, single-process does not`() {
-        val multi = NativeWebApis.requestedFeatures(multiProcess = true)
-        val single = NativeWebApis.requestedFeatures(multiProcess = false)
+        val multi = NativeWebApis.requestedFeatures(major = 159, multiProcess = true)
+        val single = NativeWebApis.requestedFeatures(major = 159, multiProcess = false)
         assertTrue("SharedWorker" in multi)
         assertTrue("FileSystem" in multi)
         assertFalse("SharedWorker" in single)
@@ -52,32 +52,64 @@ class NativeWebApisTest {
 
     @Test
     fun `InstalledApp and WebHID are never requested`() {
-        val all = NativeWebApis.requestedFeatures(multiProcess = true, noBinderApplied = true)
+        val all = NativeWebApis.requestedFeatures(major = 159, multiProcess = true, noBinderApplied = true)
         assertFalse("InstalledApp" in all)
         assertFalse("WebHID" in all)
     }
 
     @Test
     fun `WebShare is enabled only when the no-binder drop is applied`() {
-        assertFalse("WebShare" in NativeWebApis.requestedFeatures(multiProcess = true, noBinderApplied = false))
-        assertFalse("WebShare" in NativeWebApis.requestedFeatures(multiProcess = false, noBinderApplied = false))
-        assertTrue("WebShare" in NativeWebApis.requestedFeatures(multiProcess = true, noBinderApplied = true))
-        assertTrue("WebShare" in NativeWebApis.requestedFeatures(multiProcess = false, noBinderApplied = true))
+        assertFalse("WebShare" in NativeWebApis.requestedFeatures(major = 159, multiProcess = true, noBinderApplied = false))
+        assertFalse("WebShare" in NativeWebApis.requestedFeatures(major = 159, multiProcess = false, noBinderApplied = false))
+        assertTrue("WebShare" in NativeWebApis.requestedFeatures(major = 159, multiProcess = true, noBinderApplied = true))
+        assertTrue("WebShare" in NativeWebApis.requestedFeatures(major = 159, multiProcess = false, noBinderApplied = true))
     }
 
     @Test
     fun `WebShare defaults off when the no-binder flag is unspecified`() {
-        assertFalse("WebShare" in NativeWebApis.requestedFeatures(multiProcess = true))
+        assertFalse("WebShare" in NativeWebApis.requestedFeatures(major = 159, multiProcess = true))
     }
 
     @Test
-    fun `the required APIs are all requested on a multiprocess host`() {
-        val all = NativeWebApis.requestedFeatures(multiProcess = true)
+    fun `the required APIs are all requested on a recent multiprocess host`() {
+        val all = NativeWebApis.requestedFeatures(major = 159, multiProcess = true)
         val required = listOf(
             "Notifications", "PushMessaging", "ScriptedSpeechSynthesis", "Presentation", "RemotePlayback",
             "MediaSession", "SharedWorker", "FileSystem", "WebBluetooth", "WebUSB", "Serial",
             "WebXR", "DevicePosture", "ViewportSegments",
         )
         assertEquals(required.toSet(), all.toSet())
+    }
+
+    @Test
+    fun `a feature is not requested below its first version`() {
+        val atFloor = NativeWebApis.requestedFeatures(major = 130, multiProcess = true)
+        assertFalse("DevicePosture" in atFloor) // from 132
+        assertFalse("ViewportSegments" in atFloor) // from 138
+        assertFalse("Serial" in atFloor) // from 141
+        assertFalse("SharedWorker" in atFloor) // from 148
+        // The floor features are present.
+        assertTrue("Notifications" in atFloor)
+        assertTrue("FileSystem" in atFloor)
+    }
+
+    @Test
+    fun `each versioned feature turns on from its first version`() {
+        assertFalse("DevicePosture" in NativeWebApis.requestedFeatures(major = 131, multiProcess = false))
+        assertTrue("DevicePosture" in NativeWebApis.requestedFeatures(major = 132, multiProcess = false))
+        assertFalse("ViewportSegments" in NativeWebApis.requestedFeatures(major = 137, multiProcess = false))
+        assertTrue("ViewportSegments" in NativeWebApis.requestedFeatures(major = 138, multiProcess = false))
+        assertFalse("Serial" in NativeWebApis.requestedFeatures(major = 140, multiProcess = false))
+        assertTrue("Serial" in NativeWebApis.requestedFeatures(major = 141, multiProcess = false))
+    }
+
+    @Test
+    fun `SharedWorker is enabled from 148 through 160 only`() {
+        assertFalse("SharedWorker" in NativeWebApis.requestedFeatures(major = 147, multiProcess = true))
+        assertTrue("SharedWorker" in NativeWebApis.requestedFeatures(major = 148, multiProcess = true))
+        assertTrue("SharedWorker" in NativeWebApis.requestedFeatures(major = 160, multiProcess = true))
+        assertFalse("SharedWorker" in NativeWebApis.requestedFeatures(major = 161, multiProcess = true))
+        // FileSystem has no upper bound, so it stays on past 160.
+        assertTrue("FileSystem" in NativeWebApis.requestedFeatures(major = 161, multiProcess = true))
     }
 }
