@@ -159,11 +159,12 @@ class PatchGuardsTest {
     // ---- host support gate ----
 
     @Test
-    fun `host support needs ART, a readable maps and an arm ABI`() {
+    fun `host support needs ART, a readable maps and an arm or x86_64 ABI`() {
         assertTrue(hostSupported("Dalvik", "aarch64", mapsReadable = true))
         assertTrue(hostSupported("Dalvik", "armv7l", mapsReadable = true))
         assertFalse("desktop JVM (Suwayomi/KCEF host)", hostSupported("OpenJDK 64-Bit Server VM", "amd64", mapsReadable = true))
-        assertFalse("x86 emulator", hostSupported("Dalvik", "x86_64", mapsReadable = true))
+        assertTrue("x86_64 emulator", hostSupported("Dalvik", "x86_64", mapsReadable = true))
+        assertFalse("32-bit x86 emulator", hostSupported("Dalvik", "i686", mapsReadable = true))
         assertFalse("no /proc", hostSupported("Dalvik", "aarch64", mapsReadable = false))
         assertFalse("null signals", hostSupported(null, null, mapsReadable = true))
     }
@@ -173,7 +174,8 @@ class PatchGuardsTest {
         assertNull("supported arm64 host has no reason", hostUnsupportedReason("Dalvik", "aarch64", mapsReadable = true))
         assertNull("supported arm32 host has no reason", hostUnsupportedReason("Dalvik", "armv7l", mapsReadable = true))
         // The arch branch names the device's own os.arch value.
-        assertEquals("x86_64 devices aren't covered", hostUnsupportedReason("Dalvik", "x86_64", mapsReadable = true))
+        assertEquals("i686 devices aren't covered", hostUnsupportedReason("Dalvik", "i686", mapsReadable = true))
+        assertNull("supported x86_64 host has no reason", hostUnsupportedReason("Dalvik", "x86_64", mapsReadable = true))
         assertEquals("/proc/self/maps isn't readable", hostUnsupportedReason("Dalvik", "aarch64", mapsReadable = false))
         assertEquals("this isn't an Android WebView runtime", hostUnsupportedReason("OpenJDK 64-Bit Server VM", "amd64", mapsReadable = true))
         // The non-Dalvik check runs first, so null signals report the runtime, not the (also-missing) arch.

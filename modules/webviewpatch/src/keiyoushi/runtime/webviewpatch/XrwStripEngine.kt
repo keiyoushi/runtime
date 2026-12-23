@@ -49,9 +49,9 @@ internal class XrwStripEngine(
         }
 
         val cheapKey = ops.cheapKey(lib)
-        // An unsupported ABI (x86/x86_64/other) is a fixed property of this build: settle so later runs
-        // don't rescan /proc/self/maps every time. The locators are arm-only and never claim it anyway.
-        if (lib.abi != "arm64" && lib.abi != "arm32") {
+        // An unsupported ABI (x86/other) is a fixed property of this build: settle so later runs
+        // don't rescan /proc/self/maps every time. The locators cover arm and x86_64 only.
+        if (lib.abi != "arm64" && lib.abi != "arm32" && lib.abi != "x86_64") {
             Log.i(TAG, "code=unsupported_abi abi=${lib.abi}")
             shared.setLastStatus("unsupported:WebView ${lib.abi} not covered")
             shared.markSettled(cheapKey, version)

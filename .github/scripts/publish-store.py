@@ -30,6 +30,7 @@ STORE_NAME = "Keiyoushi Runtime"
 BADGE = "KEI RT"
 WEBSITE = "https://github.com/keiyoushi/runtime"
 DISCORD = "https://discord.gg/3FbCpdKbdY"
+STORE_ICON_URL = "https://keiyoushi.github.io/android-chrome-192x192.png"
 DEFAULT_ICON_URL = "https://cdn.jsdelivr.net/gh/keiyoushi/runtime@main/host/res/mipmap-xxxhdpi/ic_launcher.png"
 
 
@@ -133,6 +134,7 @@ def main() -> None:
         badgeLabel=BADGE,
         signingKey=fingerprint,
         contact=index_pb2.Contact(website=WEBSITE, discord=DISCORD),
+        iconUrl=STORE_ICON_URL,
         extensionList=index_pb2.ExtensionList(extensions=[extension]),
     )
 
