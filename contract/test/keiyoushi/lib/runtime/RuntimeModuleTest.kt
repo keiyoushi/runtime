@@ -1,7 +1,13 @@
 package keiyoushi.lib.runtime
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +19,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RuntimeModuleTest {
     interface Demo : RuntimeContract {
         @Throws(Exception::class)
@@ -65,7 +72,7 @@ class RuntimeModuleTest {
         entries = mapOf("demo" to entry),
     )
 
-    private fun unavailable(block: () -> Unit) = assertThrows(RuntimeUnavailableException::class.java, block).message
+    private fun unavailable(block: () -> Unit) = assertThrows(IOException::class.java, block).message
 
     @Test
     fun missingRuntimeSaysInstall() {
@@ -165,5 +172,60 @@ class RuntimeModuleTest {
         register(1)
         register(2, entry = EntryV2)
         assertEquals(true, RuntimeHost.state["demo.applied"])
+    }
+
+    /** [RuntimeModule.awaitBind] in a process [age] ms old, on the test's virtual clock */
+    private suspend fun RuntimeModule.awaitDemo(age: Long): Demo {
+        awaitRegistration { age }
+        return bind<Demo>()
+    }
+
+    @Test
+    fun awaitBindDoesNotWaitForARegisteredRuntime() = runTest {
+        register(1)
+        assertEquals("v1:x", RuntimeModule("demo", 1).awaitBind<Demo>().echo("x"))
+        assertEquals(0L, currentTime)
+    }
+
+    @Test
+    fun awaitBindWaitsForALateRuntime() = runTest {
+        val demo = async { RuntimeModule("demo", 1).awaitDemo(age = 1_000) }
+        delay(3_000)
+        assertFalse(demo.isCompleted)
+        register(1)
+        assertEquals("v1:x", demo.await().echo("x"))
+        assertTrue("noticed at $currentTime", currentTime < 3_100)
+    }
+
+    @Test
+    fun awaitBindGivesUpWhenStartupIsOver() = runTest {
+        val error = runCatching { RuntimeModule("demo", 1).awaitDemo(age = 15_000) }.exceptionOrNull()
+        assertTrue("$error", error is IOException && error.message!!.contains("isn't installed"))
+        assertEquals(5_000L, currentTime)
+    }
+
+    @Test
+    fun awaitBindDoesNotWaitLongAfterStartup() = runTest {
+        val error = runCatching { RuntimeModule("demo", 1).awaitDemo(age = 60_000) }.exceptionOrNull()
+        assertTrue("$error", error is IOException && error.message!!.contains("isn't installed"))
+        assertEquals(0L, currentTime)
+    }
+
+    @Test
+    fun awaitBindFailsAtOnceForATooOldRuntime() = runTest {
+        register(1, api = 1)
+        val error = runCatching { RuntimeModule("demo", 2).awaitDemo(age = 0) }.exceptionOrNull()
+        assertTrue("$error", error is IOException && error.message!!.startsWith("Update Keiyoushi Runtime"))
+        assertEquals(0L, currentTime)
+    }
+
+    @Test
+    fun awaitBindIsCancellable() = runTest {
+        val waiting = launch { RuntimeModule("demo", 1).awaitDemo(age = 0) }
+        delay(1_000)
+        assertTrue(waiting.isActive)
+        waiting.cancelAndJoin()
+        assertTrue(waiting.isCancelled)
+        assertEquals(1_000L, currentTime)
     }
 }
