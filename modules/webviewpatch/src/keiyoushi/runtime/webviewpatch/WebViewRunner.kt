@@ -52,8 +52,8 @@ internal class WebViewRunScope<T> internal constructor(
  * WebView is built on the main thread with JavaScript, DOM storage and network images on, laid out to screen
  * size so it loads subresources and runs timers, and torn down whether this returns, throws or is cancelled.
  *
- * Constructing the WebView is what maps its native library into the process, which is why the module runs one
- * before patching ([Entry.warmWebViewLibrary]); [LoopbackProbe] drives one to load its loopback self-test page.
+ * Constructing the WebView also maps its native library into the process, which is why the module runs one before
+ * patching below Android 9 ([Entry.warmWebViewLibrary]); [LoopbackProbe] drives one to load its loopback self-test page.
  */
 @SuppressLint("SetJavaScriptEnabled")
 internal suspend fun <T> runWebView(

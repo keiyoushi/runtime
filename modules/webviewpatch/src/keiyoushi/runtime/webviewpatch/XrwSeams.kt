@@ -204,6 +204,8 @@ internal object RuntimeSharedState : SharedState {
     private const val PREFIX = "webviewpatch."
     private const val LOCK = PREFIX + "lock"
     private const val APPLY_LOCK = PREFIX + "applylock"
+    private const val NO_BINDER_APPLY_LOCK = PREFIX + "nobinder.applylock"
+    private const val BLINK_APPLY_LOCK = PREFIX + "blink.applylock"
     private const val LAST_STATUS = PREFIX + "laststatus"
     private const val APPLIED_ADDR = PREFIX + "applied.addr"
     private const val APPLIED_PATCH = PREFIX + "applied.patch"
@@ -224,7 +226,22 @@ internal object RuntimeSharedState : SharedState {
      * first's self-test has a verdict, then see it reverted and blocklisted. Kept in the shared state like
      * [lock]; [Mutex] is an app-loaded class (coroutines are provided by the app), so every version can use it.
      */
-    val applyLock: Mutex get() = state.computeIfAbsent(APPLY_LOCK) { Mutex() } as Mutex
+    val applyLock: Mutex get() = applyLock(APPLY_LOCK)
+
+    /**
+     * The same for no-binder-drop, so a second version adopts the first one's drop instead of mapping, locating
+     * and writing alongside it. Each patch has its own lock, and no patch takes another's, so the non-reentrant
+     * [Mutex]es are never nested.
+     */
+    val noBinderApplyLock: Mutex get() = applyLock(NO_BINDER_APPLY_LOCK)
+
+    /**
+     * The same for native-web-apis: its append reads the switch, merges and writes it back, so two versions at
+     * once could each drop the features the other one added.
+     */
+    val blinkApplyLock: Mutex get() = applyLock(BLINK_APPLY_LOCK)
+
+    private fun applyLock(key: String): Mutex = state.computeIfAbsent(key) { Mutex() } as Mutex
 
     private fun str(key: String): String? = state[key] as? String
 

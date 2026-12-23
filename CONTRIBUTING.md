@@ -105,8 +105,8 @@ PR checks do), sign it with the debug key:
 
 ## WebView official channel check
 
-`webview-official.yml` (daily, on demand, and on `modules/webviewpatch/**` PRs) runs the locator against
-the current Google-signed Android System WebView of Play's **Stable, Beta and Canary** channels, across the
+`webview-official.yml` (daily, on demand, and on `modules/webviewpatch/**` PRs) runs the webviewpatch locators
+against the current Google-signed Android System WebView of Play's **Stable, Beta and Canary** channels, across the
 three build variants Play delivers: the 64-bit-only Pixel-profile APK (its arm64-v8a and armeabi-v7a libs),
 the 32-bit-only APK (armeabi-v7a-only), and the 64+32 APK (arm64-v8a and armeabi-v7a, 32-bit-capable) — up
 to five libs per channel.
@@ -117,10 +117,15 @@ source stamp, certificates pinned per channel) and publishes the extracted `libw
 under the tags `stable` / `beta` / `canary`, each with a `manifest.json` of versionName, versionCode, build
 profile and SHA-256 per asset. `.github/scripts/webview-official-check.sh` reads each release through the
 GitHub REST API with a fine-grained **Contents: Read-only** token (secret `WEBVIEW_BUILDS_TOKEN`), downloads
-the manifest and every lib asset, verifies each asset's SHA-256 against the manifest, and runs
-`OfficialCheckTest`. Because the builds are already Play-signed and fully verified upstream and SHA-256-checked
-here, there is no signer-pin or mirror-trust logic. The job fails only when a verified official build is
-fetched and the locator can no longer find the X-Requested-With adder — an early warning that a new WebView
+the manifest and every lib and dex asset, verifies each asset's SHA-256 against the manifest, and runs the
+locator gates for all three patches: the X-Requested-With adder (`OfficialCheckTest`), the no-binder drop site
+on each arm64 and arm32 M130+ lib (`NoBinderLocatorTest`), and the native-web-apis `CommandLine` dex locate
+with `SupportLibReflectionUtil` still present (`CommandLineLocatorTest`). `FeatureNameDriftTest` checks every
+`--enable-blink-features` name, including WebShare, against Chromium's `runtime_enabled_features.json5` at the
+build's version tag, read from the public GitHub mirror. Because the builds are already Play-signed and fully
+verified upstream and SHA-256-checked here, there is no signer-pin or mirror-trust logic. The job fails when a
+verified official build is fetched and a patch no longer applies to it: the adder gone, no clean no-binder
+site, the `CommandLine` class not located, or a feature no longer shipped on Android. That is an early warning that a new WebView
 may stop patching. A download or API error, or a SHA-256 mismatch, is also a failure (it is our own repo). A
 manifest older than three days raises a warning annotation but does not fail. **Fork PRs skip the check**: the
 secret is not available to them, so the script exits with a notice and the job passes. Run it locally against

@@ -118,6 +118,25 @@ class WebViewPatchesContractTest {
         assertEquals(PatchResponse("failed", scope = null, detail = "weird", version = 1), statusToResponse("weird", 1))
     }
 
+    @Test
+    fun `applyAll runs no-binder-drop then native-web-apis then requested-with`() {
+        // native-web-apis must append its command-line switch before requested-with warms a throwaway WebView
+        // (which can launch a renderer), and it reads no-binder-drop's applied flag to gate WebShare, so the drop
+        // runs first, whatever order the request lists them in.
+        assertEquals(
+            listOf("no-binder-drop", "native-web-apis", "requested-with"),
+            Entry.applyOrder(listOf("requested-with", "native-web-apis", "no-binder-drop")),
+        )
+    }
+
+    @Test
+    fun `applyAll runs an unlisted id after the ordered patches, keeping request order`() {
+        assertEquals(
+            listOf("no-binder-drop", "requested-with", "zz", "aa"),
+            Entry.applyOrder(listOf("zz", "requested-with", "no-binder-drop", "aa")),
+        )
+    }
+
     // An Entry that implements only the api-1 contract (apply), with no applyAll.
     private object ApplyOnlyEntry : WebViewPatches {
         override suspend fun apply(id: String, context: Context, runJob: Job?): String = "unknown"
