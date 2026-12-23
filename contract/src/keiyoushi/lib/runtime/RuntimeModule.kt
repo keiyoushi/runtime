@@ -1,5 +1,7 @@
 package keiyoushi.lib.runtime
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.InvocationTargetException
@@ -46,6 +48,40 @@ class RuntimeModule(val name: String, val api: Int) {
     fun needsUpdate(feature: String): IOException {
         val installed = Registration.current()?.get(Registration.VERSION_NAME) ?: "none"
         return IOException("Update Keiyoushi Runtime (installed $installed; this source needs $name: $feature).")
+    }
+
+    /**
+     * Suspends until the Keiyoushi Runtime is registered, or [timeoutMs] passes, then reports whether [bind] would
+     * resolve this module at [api]. Mihon builds its sources in parallel at startup and the runtime extension often
+     * registers after a source's init has run, so a source that needs the runtime right away can await it instead of
+     * failing on a cold read. Returns true once [bind] would resolve, false otherwise (the caller can then [bind] to
+     * get the precise reason). Only one runtime version is installed, so this waits for a registration to appear, not
+     * for a newer one to replace a too-old one: once something is registered it answers at once.
+     *
+     * Base [timeoutMs] on the time left since the process started, e.g.
+     * `BUDGET - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())`, so the wait is bounded from
+     * when the app launched rather than from this call; a zero or negative value returns the current answer without
+     * waiting, so a source created long after startup never stalls.
+     */
+    suspend fun awaitRuntime(timeoutMs: Long): Boolean {
+        withTimeoutOrNull(timeoutMs) {
+            while (Registration.current() == null) delay(AWAIT_POLL_MS)
+        }
+        return isAvailable()
+    }
+
+    // Whether the runtime is registered AND serves this module now. The cheap null check is the common
+    // not-registered-yet case; once something is registered the full resolve reports whether bind would work (it
+    // still fails for a too-old runtime). awaitRuntime waits only for the null check to clear, then returns this, so
+    // a too-old runtime answers at once instead of waiting out the timeout for a newer one that will not come.
+    private fun isAvailable(): Boolean {
+        Registration.current() ?: return false
+        return try {
+            resolve()
+            true
+        } catch (e: IOException) {
+            false
+        }
     }
 
     private fun newProxy(contract: Class<*>): Any {
@@ -130,4 +166,8 @@ class RuntimeModule(val name: String, val api: Int) {
     }
 
     override fun toString(): String = "RuntimeModule($name, api = $api)"
+
+    companion object {
+        private const val AWAIT_POLL_MS = 25L
+    }
 }

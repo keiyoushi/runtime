@@ -1,6 +1,8 @@
 package keiyoushi.lib.runtime
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -165,5 +167,40 @@ class RuntimeModuleTest {
         register(1)
         register(2, entry = EntryV2)
         assertEquals(true, RuntimeHost.state["demo.applied"])
+    }
+
+    @Test
+    fun awaitTimesOutWhenNoRuntimeRegisters() {
+        assertFalse(runBlocking { RuntimeModule("demo", 1).awaitRuntime(timeoutMs = 50) })
+    }
+
+    @Test
+    fun awaitReturnsOnceALateRuntimeRegisters() {
+        val module = RuntimeModule("demo", 1)
+        val available = runBlocking {
+            val waiting = async { module.awaitRuntime(timeoutMs = 2_000) }
+            launch {
+                delay(30)
+                register(1)
+            }
+            waiting.await()
+        }
+        assertTrue(available)
+    }
+
+    @Test
+    fun awaitReturnsImmediatelyWhenRuntimeAlreadyRegistered() {
+        register(1)
+        assertTrue(runBlocking { RuntimeModule("demo", 1).awaitRuntime(timeoutMs = 0) })
+    }
+
+    @Test
+    fun awaitReturnsFalseForATooOldRuntimeWithoutWaiting() {
+        register(1, api = 1)
+        val start = System.nanoTime()
+        val available = runBlocking { RuntimeModule("demo", 2).awaitRuntime(timeoutMs = 10_000) }
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+        assertFalse(available)
+        assertTrue("a too-old runtime should answer at once, not wait out the timeout (took ${elapsedMs}ms)", elapsedMs < 1_000)
     }
 }
