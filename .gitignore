@@ -16,3 +16,4 @@ __pycache__/
 
 # Output of .github/scripts/webview-official-check.sh when run locally
 /.official-libs/
+/.official-dex/

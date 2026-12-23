@@ -30,6 +30,13 @@ import java.io.File
  * not fail the job. The exact disable list, binder presence and the renderer `enable-blink-features` copy are
  * source-at-tag checks that are not reliable from the `.so` alone and are deliberately not implemented here (see
  * the workflow comment and work/webview-native-apis/legacy-era.md §5.3).
+ *
+ * What it does not see: a feature whose range has an upper bound is not searched, because the check asks
+ * production at `major = Int.MAX_VALUE`; that is no gap, since later versions no longer request it (currently
+ * `SharedWorker`, which the patch stops requesting once WebView refuses shared workers at 161). Presence is
+ * name-in-the-binary only: it does not prove WebView still honours the feature. And a tail match can fall inside a
+ * longer unrelated literal when one name is the tail of another (say `Serial` in `ContentSerial`), so that rename
+ * could pass unnoticed.
  */
 class FeatureNameDriftTest {
 

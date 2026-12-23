@@ -280,12 +280,17 @@ class CommandLineLocatorTest {
         val dir = System.getProperty("nativewebapis.webview-dex")?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isDirectory }
         assumeTrue("set -Dnativewebapis.webview-dex=<dir> of <build>/classes*.dex sets to run the corpus matrix", dir != null)
         val builds = dir!!.listFiles { f -> f.isDirectory }?.sortedBy { it.name } ?: emptyList()
-        assumeTrue("no build dirs under the corpus", builds.isNotEmpty())
+        // The property is set (CI, or a local run pointing at a corpus), so a dir with no build dirs, or build
+        // dirs that hold no classes*.dex, is a layout or fetcher regression that must fail here rather than skip:
+        // the point of the gate is to notice when there is nothing to check.
+        assertTrue("the webview-dex dir is set but holds no build dirs", builds.isNotEmpty())
 
         val failures = mutableListOf<String>()
+        var read = 0
         for (build in builds) {
             val dexes = build.listFiles { f -> f.isFile && DEX_NAME.matches(f.name) }?.sortedBy { it.name } ?: emptyList()
             if (dexes.isEmpty()) continue
+            read++
             val bytes = dexes.map { it.readBytes() }
             val started = System.nanoTime()
             val classes = bytes.flatMap { DexReader(it).classes() }
@@ -304,6 +309,7 @@ class CommandLineLocatorTest {
             }
             if (!hasSupportLib) failures += "${build.name}: $SUPPORT_LIB missing from dex"
         }
+        assertTrue("the webview-dex dir is set but no <build>/classes*.dex set was read", read > 0)
         assertEquals(emptyList<String>(), failures)
     }
 

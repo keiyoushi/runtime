@@ -287,8 +287,11 @@ main() {
   [ "$count" -gt 0 ] || { echo "ERROR: no libs laid out" >&2; exit 1; }
 
   local dexsets=0
-  dexsets=$(find "$DEXDIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+  dexsets=$(find "$DEXDIR" -mindepth 2 -maxdepth 2 -name classes.dex 2>/dev/null | wc -l)
   echo "== laid out $dexsets verified dex set(s) under $(basename "$DEXDIR") =="
+  # A fetch run that laid out libs but no dex is a fetcher regression the corpus test would otherwise skip over
+  # (it is -D gated), so fail here. Local-dir mode lays out no dex by design and is exempt.
+  [ -n "$local_dir" ] || [ "$dexsets" -gt 0 ] || { echo "ERROR: no dex laid out" >&2; exit 1; }
 
   if [ "$run_gradle" -eq 0 ]; then echo "--no-run: layout only"; exit 0; fi
 
