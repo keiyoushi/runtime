@@ -3,9 +3,12 @@ package keiyoushi.runtime.webviewpatch
 import android.content.Context
 import keiyoushi.lib.webviewpatch.WebViewPatches
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.concurrent.thread
 
 /**
  * The Keiyoushi Runtime's implementation of [WebViewPatches]. It owns the one copy of the patch machinery in
@@ -20,9 +23,6 @@ import kotlinx.coroutines.sync.withLock
 object Entry : WebViewPatches {
 
     private const val REQUESTED_WITH = "requested-with"
-
-    // One requested-with apply runs at a time in this process.
-    private val applyLock = Mutex()
 
     override suspend fun apply(id: String, context: Context, runJob: Job?): String {
         if (id != REQUESTED_WITH) return "unknown"
@@ -39,7 +39,7 @@ object Entry : WebViewPatches {
     private suspend fun applyRequestedWith(app: Context, runJob: Job?): String {
         XrwStripper.hostUnsupportedReason()?.let { return "unsupported:$it" }
 
-        val status = singleFlightApply(applyLock, { XrwStripper.stripped() }) {
+        val status = singleFlightApply(RuntimeSharedState.applyLock, { XrwStripper.stripped() }) {
             warmWebViewLibrary(app)
             XrwStripper.patchProcess(app)
             // stripped() reads the live bytes and is authoritative; lastStatus only supplies the failure detail.
@@ -51,16 +51,10 @@ object Entry : WebViewPatches {
             }
         }
 
-        // Promote the patch to OK once a run that held the patched process survives it. markRunSurvived takes
-        // the pending record atomically, so several runs ending all call it but only one promotes.
-        if (status == "applied" && XrwStripper.hasPendingSurvival()) {
-            runJob?.invokeOnCompletion { promoteIfPending(app) }
+        if (status == "applied") {
+            confirmSurvival(runJob, XrwStripper::hasPendingSurvival) { XrwStripper.markRunSurvived(app) }
         }
         return status
-    }
-
-    private fun promoteIfPending(app: Context) {
-        if (XrwStripper.hasPendingSurvival()) XrwStripper.markRunSurvived(app)
     }
 
     // Constructing a WebView maps the provider's native library into this process. The run loads nothing and
@@ -70,6 +64,26 @@ object Entry : WebViewPatches {
     }
 
     private fun failedStatus(t: Throwable): String = "failed:${t.message ?: t.javaClass.simpleName}"
+}
+
+/**
+ * Promotes a patch awaiting survival ([pending]) to OK through [promote], always off the calling thread's
+ * hot path. With a [runJob], it promotes once that run ends: a completion handler runs synchronously on the
+ * thread that completes the job (often Main) and must not block, so the store write (load, fsync, rename)
+ * goes to a thread of its own. With no run, the attempt itself — the patch and the self-test's in-process
+ * WebView load — is the only run there is, so it promotes now; otherwise the build would stay unconfirmed,
+ * and every later launch would count the clean exit as a crash until a good build is blocklisted.
+ * [promote] takes the pending record atomically, so several callers may race here but only one promotes.
+ */
+internal suspend fun confirmSurvival(runJob: Job?, pending: () -> Boolean, promote: () -> Unit) {
+    if (!pending()) return
+    if (runJob == null) {
+        withContext(Dispatchers.IO) { if (pending()) promote() }
+    } else {
+        runJob.invokeOnCompletion {
+            thread(name = "xrw-survival", isDaemon = true) { if (pending()) promote() }
+        }
+    }
 }
 
 /**

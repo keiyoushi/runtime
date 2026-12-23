@@ -23,7 +23,8 @@ interface WebViewPatches : RuntimeContract {
      *
      * It returns only once the patch has finished applying and passed its self-test, so a caller can hold every
      * WebView request until it sees `"applied"`. [context] is any app [Context]; [runJob] is the WebView run's
-     * [Job] (so a patch can confirm itself only after a run survives), or null when there is no run to tie it to.
+     * [Job] (so a patch can confirm itself only after a run survives), or null when there is no run to tie it to;
+     * the patch then confirms itself as soon as it applies.
      */
     @Throws(Exception::class)
     suspend fun apply(id: String, context: Context, runJob: Job?): String
