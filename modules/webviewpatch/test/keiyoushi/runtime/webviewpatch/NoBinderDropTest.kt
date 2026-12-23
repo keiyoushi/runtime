@@ -37,6 +37,7 @@ class NoBinderDropTest {
         fun seed(addr: Long, hex: String) = hex.chunked(2).forEachIndexed { i, b -> mem[addr + i] = b.toInt(16).toByte() }
 
         override fun findLib(): NativeMemory.MappedLib? = lib
+        override fun cheapKey(lib: NativeMemory.MappedLib): String = "cheap"
         override fun openLib(lib: NativeMemory.MappedLib): MappedImage? = if (mapOk) {
             object : MappedImage {
                 override val source: ByteSource = ArrayByteSource(ByteArray(0))
@@ -56,11 +57,34 @@ class NoBinderDropTest {
         }
     }
 
+    // In-memory [KvStore] standing in for the persistent per-build store; a fresh one is an empty store.
+    private class MemKv : KvStore {
+        private val map = HashMap<String, String>()
+        override fun get(key: String): String? = map[key]
+        override fun put(key: String, value: String) {
+            map[key] = value
+        }
+        override fun remove(key: String) {
+            map.remove(key)
+        }
+        override fun transact(block: KvStore.Txn.() -> Unit) {
+            object : KvStore.Txn {
+                override fun get(key: String): String? = map[key]
+                override fun set(key: String, value: String) {
+                    map[key] = value
+                }
+                override fun remove(key: String) {
+                    map.remove(key)
+                }
+            }.block()
+        }
+    }
+
     @Test
     fun `standalone hit with a matching live window writes the RET at the site`() {
         val ops = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
         ops.seed(loadBase + 0x1000L, window) // verifyVa == site for the standalone era
-        assertEquals("applied", NoBinderDrop(ops).apply())
+        assertEquals("applied", NoBinderDrop(ops, MemKv()).apply())
         assertEquals(listOf((loadBase + 0x1000L) to retPatch), ops.writes)
     }
 
@@ -69,14 +93,14 @@ class NoBinderDropTest {
         // Inlined era: verifyVa sits 12 bytes before the patch site (the window ends at and includes the bl).
         val ops = FakeOps(locateResult = NoBinderResult.emit(0x2000L, window, nopPatch, 0x2000L - 12, "inlined"))
         ops.seed(loadBase + 0x2000L - 12, window)
-        assertEquals("applied", NoBinderDrop(ops).apply())
+        assertEquals("applied", NoBinderDrop(ops, MemKv()).apply())
         assertEquals(listOf((loadBase + 0x2000L) to nopPatch), ops.writes)
     }
 
     @Test
     fun `a locator no-match is unsupported and writes nothing`() {
         val ops = FakeOps(locateResult = NoBinderResult.noMatch("frame-scope xref sites=0"))
-        val status = NoBinderDrop(ops).apply()
+        val status = NoBinderDrop(ops, MemKv()).apply()
         assertTrue(status.startsWith("unsupported:"))
         assertTrue(ops.writes.isEmpty())
     }
@@ -88,7 +112,7 @@ class NoBinderDropTest {
             locateResult = NoBinderResult.emit(0x1000L, window, bxLrPatch, 0x1000L, "arm32-standalone"),
         )
         ops.seed(loadBase + 0x1000L, window) // verifyVa == site for the standalone era
-        assertEquals("applied", NoBinderDrop(ops).apply())
+        assertEquals("applied", NoBinderDrop(ops, MemKv()).apply())
         assertEquals(listOf((loadBase + 0x1000L) to bxLrPatch), ops.writes)
     }
 
@@ -100,7 +124,7 @@ class NoBinderDropTest {
             locateResult = NoBinderResult.emit(0x2000L, window, branchOverPatch, 0x2000L - 12, "arm32-inlined"),
         )
         ops.seed(loadBase + 0x2000L - 12, window)
-        assertEquals("applied", NoBinderDrop(ops).apply())
+        assertEquals("applied", NoBinderDrop(ops, MemKv()).apply())
         assertEquals(listOf((loadBase + 0x2000L) to branchOverPatch), ops.writes)
     }
 
@@ -110,7 +134,7 @@ class NoBinderDropTest {
             lib = NativeMemory.MappedLib(0x400000L, "/lib.so", 0L, "arm32"),
             locateResult = NoBinderResult.noMatch("frame-scope string copies=0"),
         )
-        val status = NoBinderDrop(ops).apply()
+        val status = NoBinderDrop(ops, MemKv()).apply()
         assertTrue(status.startsWith("unsupported:"))
         assertTrue(ops.writes.isEmpty())
     }
@@ -118,7 +142,7 @@ class NoBinderDropTest {
     @Test
     fun `an unsupported ABI is reported before any locate`() {
         val ops = FakeOps(lib = NativeMemory.MappedLib(0x400000L, "/lib.so", 0L, "x86_64"))
-        val status = NoBinderDrop(ops).apply()
+        val status = NoBinderDrop(ops, MemKv()).apply()
         assertTrue(status.startsWith("unsupported:"))
         assertEquals(0, ops.locateCalls)
         assertTrue(ops.writes.isEmpty())
@@ -128,7 +152,7 @@ class NoBinderDropTest {
     fun `a live window that no longer matches fails and writes nothing`() {
         val ops = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
         ops.seed(loadBase + 0x1000L, "deadbeeffd7bbfa9fd0300910102030e") // first word differs from the window
-        assertEquals("failed:verify window did not match", NoBinderDrop(ops).apply())
+        assertEquals("failed:verify window did not match", NoBinderDrop(ops, MemKv()).apply())
         assertTrue(ops.writes.isEmpty())
     }
 
@@ -138,7 +162,7 @@ class NoBinderDropTest {
         // The site already carries the RET; the rest of the window is left as whatever, so the verify would
         // NOT match — proving the adopt check runs first.
         ops.seed(loadBase + 0x1000L, retPatch + "fd7bbfa9fd0300910102030e")
-        assertEquals("applied", NoBinderDrop(ops).apply())
+        assertEquals("applied", NoBinderDrop(ops, MemKv()).apply())
         assertTrue(ops.writes.isEmpty())
     }
 
@@ -147,14 +171,58 @@ class NoBinderDropTest {
         val ops = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
         ops.seed(loadBase + 0x1000L, window)
         ops.writeAllowed = false
-        assertEquals("failed:kernel refused the write", NoBinderDrop(ops).apply())
+        assertEquals("failed:kernel refused the write", NoBinderDrop(ops, MemKv()).apply())
     }
 
     @Test
     fun `a library not yet mapped fails and writes nothing`() {
         val ops = FakeOps(lib = null)
-        assertTrue(NoBinderDrop(ops).apply().startsWith("failed:"))
+        assertTrue(NoBinderDrop(ops, MemKv()).apply().startsWith("failed:"))
         assertEquals(0, ops.locateCalls)
         assertTrue(ops.writes.isEmpty())
+    }
+
+    @Test
+    fun `a located site is cached and re-applied without a second locate`() {
+        val store = MemKv()
+        val first = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
+        first.seed(loadBase + 0x1000L, window)
+        assertEquals("applied", NoBinderDrop(first, store).apply())
+        assertEquals(1, first.locateCalls)
+
+        // A fresh process (new ops, same persistent store, same build) re-applies from the cached site: the
+        // library is neither mapped nor located again, only the verify window re-checked and the patch rewritten.
+        val second = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
+        second.seed(loadBase + 0x1000L, window)
+        assertEquals("applied", NoBinderDrop(second, store).apply())
+        assertEquals(0, second.locateCalls)
+        assertEquals(listOf((loadBase + 0x1000L) to retPatch), second.writes)
+    }
+
+    @Test
+    fun `a device that has given up writes nothing and never locates`() {
+        val store = MemKv()
+        store.put(GiveUp.DISABLED, stampState("true"))
+        val ops = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
+        ops.seed(loadBase + 0x1000L, window)
+        assertTrue(NoBinderDrop(ops, store).apply().startsWith("failed:"))
+        assertEquals(0, ops.locateCalls)
+        assertTrue(ops.writes.isEmpty())
+    }
+
+    @Test
+    fun `a refused write blocklists the build so a later apply writes nothing`() {
+        val store = MemKv()
+        val first = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
+        first.seed(loadBase + 0x1000L, window)
+        first.writeAllowed = false
+        assertEquals("failed:kernel refused the write", NoBinderDrop(first, store).apply())
+
+        // Same build, new process: the blocklist is honoured from the store without re-locating.
+        val second = FakeOps(locateResult = NoBinderResult.emit(0x1000L, window, retPatch, 0x1000L, "standalone"))
+        second.seed(loadBase + 0x1000L, window)
+        assertTrue(NoBinderDrop(second, store).apply().startsWith("failed:"))
+        assertEquals(0, second.locateCalls)
+        assertTrue(second.writes.isEmpty())
     }
 }

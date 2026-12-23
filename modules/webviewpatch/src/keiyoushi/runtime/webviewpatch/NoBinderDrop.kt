@@ -14,6 +14,9 @@ internal interface NoBinderOps {
     /** The mapped WebView library, or null (cold process / not mapped). Wraps [NativeMemory.findWebViewLib]. */
     fun findLib(): NativeMemory.MappedLib?
 
+    /** Cheap path+size+mtime identity for [lib], no file read. Wraps [NativeMemory.cheapKey]. */
+    fun cheapKey(lib: NativeMemory.MappedLib): String
+
     /** Maps the `.so` bytes the locator needs, or null on failure. Wraps [NativeMemory.mapSo]. */
     fun openLib(lib: NativeMemory.MappedLib): MappedImage?
 
@@ -33,62 +36,151 @@ internal interface NoBinderOps {
  * that reaches the no-`ShareService`-binder miss tail no longer kills the renderer. No logic is added at the
  * site: the located RET/NOP is written whole, exactly as the locator planned it, or nothing is written at all.
  *
- * Fail-safe by construction, mirroring [XrwStripEngine]'s write path but without its survival state machine:
+ * Fail-safe by construction, mirroring [XrwStripEngine]'s write path but without its survival state machine
+ * (the drop has no cheap self-test, so its safety rests on the shape-verified locate and the verify-window
+ * re-check):
+ *  - the per-device [GiveUp] flag is checked FIRST: a device whose `/proc/self/mem` writes keep being refused
+ *    has given up locally (the same guard the XRW patch uses, tracked by this patch's own flag in its own
+ *    [store]), and nothing is written;
  *  - a non-arm64/arm32 ABI, or any locator no-match (an unsupported WebView era on either ABI), returns an
  *    `"unsupported:…"` status and writes nothing;
  *  - the located site must still carry its shape-verified 16-byte window live before the patch is written;
  *    a mismatch returns `"failed:…"` and writes nothing;
  *  - an already-patched site (an earlier runtime version in this process wrote it) is adopted without a
- *    second write — checked BEFORE the verify window, since patching a standalone site rewrites the window's
- *    own first word.
+ *    second write, checked BEFORE the verify window, since patching a standalone site rewrites the window's
+ *    own first word;
+ *  - a kernel that refuses the write is deterministic for this build (hardened `proc_mem`), so the build is
+ *    blocklisted and counted toward [GiveUp] at once, exactly like the XRW patch.
+ *
+ * The located site is cached per WebView build in [store], like [XrwStripEngine]'s `cachedApply`: a cheap
+ * path+size+mtime identity maps to the library's sha and the sha to the located site, so a build already
+ * located re-applies from the record (with the verify-window re-check) without mapping or locating the ~150 MB
+ * library again. The store is the app's own `filesDir` file and survives restarts; it is shared with no other
+ * patch.
  *
  * Floor: standalone (~M130) and inlined (M138+) arm64 shapes only, the same era reasoning as the locator;
  * below that, or arm32, is unsupported.
  */
-internal class NoBinderDrop(private val ops: NoBinderOps) {
+internal class NoBinderDrop(
+    private val ops: NoBinderOps,
+    private val store: KvStore,
+    private val version: Int = LOCATOR_VERSION,
+) {
 
     /**
      * Applies the drop once, returning an [apply]-style status string ([Entry.statusToResponse] maps it):
      * `"applied"`, `"unsupported:<detail>"` or `"failed:<detail>"`. Never writes on anything but a
-     * shape-verified, live-window-confirmed arm64 site.
+     * shape-verified, live-window-confirmed arm64/arm32 site, and never once [GiveUp] has disabled the device.
      */
     fun apply(): String {
+        // Per-device give-up FIRST, shared reasoning with the XRW patch: a device that keeps refusing the write
+        // has given up locally, so write nothing here either.
+        if (GiveUp.isDisabled(store, version)) return "failed:no-binder drop disabled on this device"
+
         val lib = ops.findLib() ?: return "failed:WebView library not mapped yet"
         // An unsupported ABI (x86/x86_64/other) is covered neither here nor by the locator; arm64 and arm32
         // both reach the locator, which emits for its supported eras and no-matches below.
         if (lib.abi != "arm64" && lib.abi != "arm32") return "unsupported:WebView ${lib.abi} not covered"
 
+        // Cheap identity (path + size + mtime) -> sha, so a build already located needs no 150 MB map or hash:
+        // the persisted cheap-key -> sha and sha -> record carry what the re-apply needs.
+        val cheapKey = ops.cheapKey(lib)
+        val knownSha = store.get(LIB_PREFIX + cheapKey)
+        val cached = knownSha?.let { store.get(SHA_PREFIX + it) }
+        when {
+            cached == null -> Unit // fresh build, or sha not resolved yet: map, hash and locate below
+            cached.startsWith(NoBinderSite.PREFIX) ->
+                NoBinderSite.parse(cached)?.let { return cachedApply(lib, it) } // a corrupt record re-locates
+            stateName(cached) == NOMATCH && !negativeStateStale(cached, version) ->
+                return "unsupported:${unsupportedDetail(lib.abi, null)}"
+            stateName(cached) == BLOCKLISTED && !negativeStateStale(cached, version) ->
+                return "failed:this WebView build was blocklisted after a refused write"
+            // A stale negative, or an unreadable value, falls through to a fresh locate.
+        }
+
         val mapped = ops.openLib(lib) ?: return "failed:could not map the WebView library"
+        val sha = knownSha ?: mapped.sha256().also { store.put(LIB_PREFIX + cheapKey, it) }
         val result = try {
             ops.locate(mapped.source)
         } finally {
             mapped.close()
         }
+        return attempt(lib, sha, result)
+    }
 
-        val site = result.site
-            ?: return "unsupported:${unsupportedDetail(lib.abi, result.reason)}"
-        // site non-null implies the locator emitted; these are the matching non-null fields of that emit.
-        val verifyVa = result.verifyVa!!
-        val verifyHex = result.verifyHex!!
-        val patchHex = result.patchHex!!
-
-        val patchBytes = patchHex.decodeHex()
-        val siteLive = lib.loadBase + site
-        // Adopt an already-patched site FIRST: on the standalone era the verify window starts at the patch
-        // site, so a prior patch has already overwritten the window's first word and the verify below would
-        // (correctly) no longer match. Reading the live bytes back is authoritative.
-        if (ops.readMem(siteLive, patchBytes.size)?.contentEquals(patchBytes) == true) return "applied"
-
-        val verifyBytes = verifyHex.decodeHex()
-        val liveWindow = ops.readMem(lib.loadBase + verifyVa, verifyBytes.size)
-        if (liveWindow == null || !liveWindow.contentEquals(verifyBytes)) {
-            return "failed:verify window did not match"
+    /** A fresh (or re-attempted) locate: verify the live window, adopt or write the patch, and cache the site. */
+    private fun attempt(lib: NativeMemory.MappedLib, sha: String, result: NoBinderResult): String {
+        val site = result.site ?: run {
+            store.put(SHA_PREFIX + sha, stampState(NOMATCH, version))
+            return "unsupported:${unsupportedDetail(lib.abi, result.reason)}"
         }
+        // site non-null implies the locator emitted; these are the matching non-null fields of that emit.
+        val record = NoBinderSite(site, result.verifyVa!!, result.verifyHex!!, result.patchHex!!)
+        val status = applySite(lib, record) { store.put(SHA_PREFIX + sha, record.encode()) }
+        if (status == REFUSED) {
+            // A refused write is deterministic for this build (hardened proc_mem), not an ambiguous crash:
+            // blocklist it and count it toward the per-device give-up at once, exactly like the XRW patch.
+            store.put(SHA_PREFIX + sha, stampState(BLOCKLISTED, version))
+            GiveUp.recordBlocklisted(store, sha, version)
+        }
+        return status
+    }
 
-        return if (ops.writeMem(siteLive, patchBytes)) "applied" else "failed:kernel refused the write"
+    /** A cached site re-applies without mapping or locating; the verify window is re-checked before the write. */
+    private fun cachedApply(lib: NativeMemory.MappedLib, record: NoBinderSite): String = applySite(lib, record) {}
+
+    /**
+     * The shared write path for a known [record]: adopt an already-patched site first (patching a standalone
+     * site rewrites the window's own first word, so the verify would no longer match), else re-check the live
+     * verify window and write. [onApplied] caches the site on a fresh write; a cached re-apply passes a no-op.
+     */
+    private fun applySite(lib: NativeMemory.MappedLib, record: NoBinderSite, onApplied: () -> Unit): String {
+        val patchBytes = record.patchHex.decodeHex()
+        val siteLive = lib.loadBase + record.site
+        if (ops.readMem(siteLive, patchBytes.size)?.contentEquals(patchBytes) == true) {
+            onApplied()
+            return "applied"
+        }
+        val verifyBytes = record.verifyHex.decodeHex()
+        val liveWindow = ops.readMem(lib.loadBase + record.verifyVa, verifyBytes.size)
+        if (liveWindow == null || !liveWindow.contentEquals(verifyBytes)) return "failed:verify window did not match"
+        return if (ops.writeMem(siteLive, patchBytes)) {
+            onApplied()
+            "applied"
+        } else {
+            REFUSED
+        }
     }
 
     private fun unsupportedDetail(abi: String, reason: String?): String = "WebView $abi no-binder drop not covered${reason?.let { " ($it)" }.orEmpty()}"
+
+    companion object {
+        const val LIB_PREFIX = "lib." // cheap lib-identity key -> sha
+        const val SHA_PREFIX = "sha." // sha -> cached site record or terminal state
+        const val NOMATCH = "nomatch" // locator found no clean site (unsupported build)
+        const val BLOCKLISTED = "blocklisted" // a refused write: never write this build again
+
+        private const val REFUSED = "failed:kernel refused the write"
+    }
+}
+
+/** A located no-binder site cached per build: the patch site, its verify window and the bytes to write. */
+internal data class NoBinderSite(val site: Long, val verifyVa: Long, val verifyHex: String, val patchHex: String) {
+    fun encode(): String = "$PREFIX$site,$verifyVa,$verifyHex,$patchHex"
+
+    companion object {
+        const val PREFIX = "site:"
+
+        fun parse(raw: String): NoBinderSite? {
+            if (!raw.startsWith(PREFIX)) return null
+            val parts = raw.removePrefix(PREFIX).split(',')
+            if (parts.size != 4) return null
+            val site = parts[0].toLongOrNull() ?: return null
+            val verifyVa = parts[1].toLongOrNull() ?: return null
+            if (parts[2].isEmpty() || parts[3].isEmpty()) return null
+            return NoBinderSite(site, verifyVa, parts[2], parts[3])
+        }
+    }
 }
 
 /**

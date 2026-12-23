@@ -30,6 +30,9 @@ internal object NoBinderDropPatch {
 
     private const val TAG = "NoBinderDrop"
 
+    /** Persistent per-build store (the app's own `filesDir`) for the located site, keyed per WebView build. */
+    private const val STORE_FILE = "keiyoushi-webview-nobinder.properties"
+
     // One no-binder-drop apply runs at a time in this process.
     private val applyLock = Mutex()
 
@@ -45,7 +48,8 @@ internal object NoBinderDropPatch {
         return try {
             singleFlightApply(applyLock, { NoBinderDropState.isApplied() }) {
                 warmWebViewProvider(app)
-                val status = withContext(Dispatchers.IO) { NoBinderDrop(AndroidNoBinderOps()).apply() }
+                val store = FileKvStore(File(app.filesDir, STORE_FILE), RuntimeSharedState.lock)
+                val status = withContext(Dispatchers.IO) { NoBinderDrop(AndroidNoBinderOps(), store).apply() }
                 if (status == "applied") NoBinderDropState.markApplied()
                 status
             }
@@ -91,6 +95,8 @@ internal object NoBinderDropPatch {
 /** [NoBinderOps] over the same generic [NativeMemory] primitives XRW uses, plus the [NoBinderLocator]. */
 internal class AndroidNoBinderOps : NoBinderOps {
     override fun findLib(): NativeMemory.MappedLib? = NativeMemory.findWebViewLib()
+
+    override fun cheapKey(lib: NativeMemory.MappedLib): String = NativeMemory.cheapKey(lib)
 
     override fun openLib(lib: NativeMemory.MappedLib): MappedImage? = NativeMemory.mapSo(lib)
 
