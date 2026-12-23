@@ -7,7 +7,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -33,9 +32,6 @@ internal object NoBinderDropPatch {
     /** Persistent per-build store (the app's own `filesDir`) for the located site, keyed per WebView build. */
     private const val STORE_FILE = "keiyoushi-webview-nobinder.properties"
 
-    // One no-binder-drop apply runs at a time in this process.
-    private val applyLock = Mutex()
-
     /**
      * Applies the drop, returning an [keiyoushi.lib.webviewpatch.WebViewPatches.apply]-style status. Fail-safe:
      * an unsupported host returns `"unsupported:…"` before any work, and every throwable but
@@ -46,7 +42,7 @@ internal object NoBinderDropPatch {
         hostUnsupportedReason()?.let { return "unsupported:$it" }
         val app = context.applicationContext
         return try {
-            singleFlightApply(applyLock, { NoBinderDropState.isApplied() }) {
+            singleFlightApply(RuntimeSharedState.noBinderApplyLock, { NoBinderDropState.isApplied() }) {
                 warmWebViewProvider(app)
                 val store = FileKvStore(File(app.filesDir, STORE_FILE), RuntimeSharedState.lock)
                 val status = withContext(Dispatchers.IO) { NoBinderDrop(AndroidNoBinderOps(), store).apply() }

@@ -8,7 +8,6 @@ import android.webkit.WebView
 import keiyoushi.lib.runtime.RuntimeHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -108,14 +107,8 @@ internal object NativeWebApis {
      */
     private const val MULTIPROCESS_KEY = "webviewpatch.blink.multiprocess"
 
-    // One native-web-apis apply runs at a time in this process.
-    private val applyLock = Mutex()
-
     /** Persistent store (in the app's own `filesDir`) for the located `CommandLine` class, keyed per WebView build. */
     private const val STORE_FILE = "keiyoushi-webview-native-web-apis.properties"
-
-    /** Serialises writes to [STORE_FILE]; only this patch touches that file. */
-    private val STORE_LOCK = Any()
 
     /**
      * Version of the locate cached in [STORE_FILE]. A cache entry written by a different version is ignored (a
@@ -231,7 +224,7 @@ internal object NativeWebApis {
             // on Dispatchers.Main, so no step races a renderer launch. Fail-safe: any Throwable but
             // CancellationException is a status.
             appliedStatus()?.takeIf { appliedCoversRequest() }?.let { return it }
-            applyLock.withLock {
+            RuntimeSharedState.blinkApplyLock.withLock {
                 appliedStatus()?.takeIf { appliedCoversRequest() } ?: doEnable(app, webViewAlreadyLoaded)
             }
         } catch (c: CancellationException) {
@@ -494,7 +487,7 @@ internal object NativeWebApis {
         }
     }
 
-    private fun store(app: Context): FileKvStore = FileKvStore(File(app.filesDir, STORE_FILE), STORE_LOCK)
+    private fun store(app: Context): FileKvStore = FileKvStore(File(app.filesDir, STORE_FILE), RuntimeSharedState.lock)
 
     /** Keyed by the WebView package's version code and last-update time, so a WebView update rescans. */
     // longVersionCode is API 28; reached only from doEnable, which returns before here below Android 9.

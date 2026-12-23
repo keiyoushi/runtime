@@ -28,6 +28,17 @@ class SharedApplyLockTest {
     }
 
     @Test
+    fun `each patch has its own lock, kept in the process-wide state`() {
+        val locks = mapOf(
+            "webviewpatch.applylock" to RuntimeSharedState.applyLock,
+            "webviewpatch.nobinder.applylock" to RuntimeSharedState.noBinderApplyLock,
+            "webviewpatch.blink.applylock" to RuntimeSharedState.blinkApplyLock,
+        )
+        for ((key, lock) in locks) assertSame(key, lock, RuntimeHost.state[key])
+        assertEquals("a shared lock would deadlock if one patch ever ran inside another", 3, locks.values.toSet().size)
+    }
+
+    @Test
     fun `a second version waits for the first one's verdict instead of reporting applied`() = runBlocking {
         // Version A has written the patch and is in its self-test; version B arrives meanwhile. The patch is
         // only marked applied once A has its verdict, so B must not return before that.
