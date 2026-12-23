@@ -13,6 +13,8 @@ import kotlinx.coroutines.Job
  *  - `"requested-with"` — stops WebView adding the `X-Requested-With` header.
  *  - `"native-web-apis"` — turns WebView's switched-off Blink web APIs (Notifications, WebBluetooth, WebXR and
  *    others) back on with their native implementations, for the WebView renderers launched after the call.
+ *  - `"no-binder-drop"`: keeps the renderer alive when a page calls an API WebView has no binder for, such as
+ *    `navigator.share()`. `"native-web-apis"` turns `WebShare` on only when it's live.
  *
  * It is a catalog so a later patch, or a new behaviour of an existing one, ships as a runtime-only release: a
  * new id, or a higher catalog version, needs no change to any adopting extension's build file.

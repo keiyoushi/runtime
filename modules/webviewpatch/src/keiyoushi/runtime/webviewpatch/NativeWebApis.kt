@@ -263,13 +263,20 @@ internal object NativeWebApis {
         // Locate the CommandLine class (dex scan of the WebView APK, cached per WebView build), reading the cache
         // before scanning, both off the main thread. A build the locator can't resolve to exactly one class
         // appends nothing.
-        val cached = withContext(Dispatchers.IO) { readCachedCommandLine(app) }
+        val cacheResult = withContext(Dispatchers.IO) { readCachedCommandLine(app) }
+        // A build this locator version has already failed to resolve is remembered, so the dex is not re-scanned on
+        // every apply; a locator-version bump retries it (the marker carries the version).
+        if (cacheResult is CommandLineCache.NoMatch) return "unsupported:WebView CommandLine unavailable on this build"
+        val cached = (cacheResult as? CommandLineCache.Hit)?.resolved
         var fromCache = cached != null
         var scanMs = 0L
         val located = cached ?: run {
-            var scanned: ResolvedCommandLine? = null
-            scanMs += measureTimeMillis { scanned = withContext(Dispatchers.IO) { scanForCommandLine() } }
-            scanned
+            var scan: ScanResult = ScanResult.Incomplete
+            scanMs += measureTimeMillis { scan = withContext(Dispatchers.IO) { scanForCommandLine() } }
+            // Remember a no-match (so the dex is not re-scanned on every apply) ONLY for a conclusive scan; a
+            // missing package or an unreadable APK/dex is transient, so write nothing and retry on the next apply.
+            if (scan is ScanResult.CleanNoMatch) withContext(Dispatchers.IO) { writeNoMatchCommandLine(app) }
+            (scan as? ScanResult.Located)?.resolved
         } ?: return "unsupported:WebView CommandLine unavailable on this build"
 
         return withContext(Dispatchers.Main) {
@@ -282,9 +289,9 @@ internal object NativeWebApis {
             var access = openAccess(resolved)
             if (access == null && cached != null) {
                 fromCache = false
-                var rescanned: ResolvedCommandLine? = null
+                var rescanned: ScanResult = ScanResult.Incomplete
                 scanMs += measureTimeMillis { rescanned = withContext(Dispatchers.IO) { scanForCommandLine() } }
-                resolved = rescanned
+                resolved = (rescanned as? ScanResult.Located)?.resolved
                     ?: return@withContext "unsupported:WebView CommandLine unavailable on this build"
                 access = openAccess(resolved)
             }
@@ -359,12 +366,13 @@ internal object NativeWebApis {
      * `classes*.dex` of the provider's `sourceDir` (plus any split APKs and the Trichrome static-library APK) with
      * [DexReader] and locates the one class with CommandLine's structure. R8 renames the class below WebView 148,
      * so a by-name lookup can't reach it; the structural scan does, on every build down to 90. Reading another
-     * package's APK needs no permission (its `sourceDir` and the shared-library APKs are world-readable). Returns
-     * null when the package, its APKs or the locate yield nothing — then nothing is appended. The scan runs once
-     * per WebView build and is cached ([readCachedCommandLine]).
+     * package's APK needs no permission (its `sourceDir` and the shared-library APKs are world-readable). Returns a
+     * [ScanResult.Located] class, a [ScanResult.CleanNoMatch] when every APK and dex read without error and the
+     * locate still found nothing, or a [ScanResult.Incomplete] when the package was missing or an APK or dex could
+     * not be read. The scan runs once per WebView build and its result is cached ([readCachedCommandLine]).
      */
-    private fun scanForCommandLine(): ResolvedCommandLine? {
-        val info = runCatching { WebView.getCurrentWebViewPackage()?.applicationInfo }.getOrNull() ?: return null
+    private fun scanForCommandLine(): ScanResult {
+        val info = runCatching { WebView.getCurrentWebViewPackage()?.applicationInfo }.getOrNull() ?: return ScanResult.Incomplete
         val apks = buildList {
             info.sourceDir?.let(::add)
             info.splitSourceDirs?.let(::addAll)
@@ -377,36 +385,80 @@ internal object NativeWebApis {
                 ?.let(::addAll)
         }
         val classes = ArrayList<ClassModel>()
+        var readError = false
         for (apk in apks) {
             runCatching {
                 ZipFile(apk).use { zip ->
                     for (entry in zip.entries()) {
                         if (entry.isDirectory || !DEX_ENTRY.matches(entry.name)) continue
-                        // Catch per dex, not per APK: a single unreadable/corrupt dex is skipped (and logged) so
-                        // the other dex of a multidex APK still contribute their classes. A fully failed APK (bad
-                        // zip, every dex unreadable) adds nothing, and an empty total still returns null → unsupported.
+                        // Catch per dex, not per APK: a single unreadable/corrupt dex is skipped (and logged) so the
+                        // other dex of a multidex APK still contribute their classes. Any read failure (a bad zip, an
+                        // unreadable dex) marks the scan incomplete, so a no-match it yields is retried, not cached.
                         runCatching {
                             val bytes = zip.getInputStream(entry).use { it.readBytes() }
                             classes += DexReader(bytes).classes()
                         }.onFailure {
+                            readError = true
                             Log.i(TAG, "skip dex ${entry.name} in ${File(apk).name}: ${it.message ?: it.javaClass.simpleName}")
                         }
                     }
                 }
             }.onFailure {
+                readError = true
                 Log.i(TAG, "skip APK ${File(apk).name}: ${it.message ?: it.javaClass.simpleName}")
             }
         }
-        if (classes.isEmpty()) return null
-        val result = CommandLineLocator.locate(classes)
-        if (result.resolved == null) Log.i(TAG, "CommandLine locate: ${result.reason}")
-        return result.resolved
+        val resolved = if (classes.isEmpty()) {
+            null
+        } else {
+            CommandLineLocator.locate(classes).also { if (it.resolved == null) Log.i(TAG, "CommandLine locate: ${it.reason}") }.resolved
+        }
+        return when {
+            resolved != null -> ScanResult.Located(resolved)
+            // A no-match is cached only when every APK and dex read cleanly and at least one class was seen;
+            // otherwise the scan was incomplete (missing package or a transient read failure) and is retried.
+            noMatchIsConclusive(classes.isNotEmpty(), readError) -> ScanResult.CleanNoMatch
+            else -> ScanResult.Incomplete
+        }
     }
 
-    /** The located class remembered for this WebView build, if any confirmed on a previous apply. */
-    private fun readCachedCommandLine(app: Context): ResolvedCommandLine? {
-        val key = cacheKey() ?: return null
-        return decodeCache(store(app).get(key))
+    /** What this WebView build's cache holds: a confirmed class, a remembered no-match, or nothing. */
+    private sealed interface CommandLineCache {
+        data class Hit(val resolved: ResolvedCommandLine) : CommandLineCache
+        object NoMatch : CommandLineCache
+        object Miss : CommandLineCache
+    }
+
+    // The outcome of one dex scan. A Located class is used (and cached); a CleanNoMatch (every APK and dex read, at
+    // least one class seen, and the locate still empty) is remembered as a no-match; an Incomplete scan (missing
+    // package or a transient read failure) is not cached, so the next apply scans again.
+    private sealed interface ScanResult {
+        data class Located(val resolved: ResolvedCommandLine) : ScanResult
+        object CleanNoMatch : ScanResult
+        object Incomplete : ScanResult
+    }
+
+    /** The cache entry for this WebView build: a confirmed class ([CommandLineCache.Hit]), a remembered no-match, or a miss. */
+    private fun readCachedCommandLine(app: Context): CommandLineCache {
+        val key = cacheKey() ?: return CommandLineCache.Miss
+        val raw = store(app).get(key) ?: return CommandLineCache.Miss
+        if (raw == noMatchMarker()) return CommandLineCache.NoMatch
+        return decodeCache(raw)?.let { CommandLineCache.Hit(it) } ?: CommandLineCache.Miss
+    }
+
+    // The negative-cache value: the locator version (so a bump retries, the stored marker no longer matching) plus a
+    // "nomatch" tag that can never collide with an encodeCache value (which has seven '|'-separated fields).
+    private fun noMatchMarker(): String = "$LOCATOR_CACHE_VERSION|nomatch"
+
+    /** Remembers that the locator found no CommandLine class on this WebView build, so a later apply skips the scan. */
+    private fun writeNoMatchCommandLine(app: Context) {
+        val key = cacheKey() ?: return
+        runCatching {
+            store(app).edit {
+                clear()
+                setProperty(key, noMatchMarker())
+            }
+        }
     }
 
     /**
@@ -562,6 +614,14 @@ internal object NativeWebApis {
  * switch: `"applied"`. Otherwise one may already be running and keeps the stock set: `"applied:next-renderer"`.
  */
 internal fun blinkAppliedStatus(webViewAlreadyLoaded: Boolean): String = if (webViewAlreadyLoaded) "applied:next-renderer" else "applied"
+
+/**
+ * Whether a scan that resolved no `CommandLine` class is a real no-match worth remembering, rather than a
+ * transient miss to retry. True only when every APK and dex read without error ([readError] false) and at least
+ * one class was seen ([sawClass]); a missing WebView package or an unreadable APK/dex (low memory, a mid-update
+ * provider) leaves one false, so the scan is retried on the next apply instead of being cached.
+ */
+internal fun noMatchIsConclusive(sawClass: Boolean, readError: Boolean): Boolean = sawClass && !readError
 
 /**
  * Merges [requested] Blink feature names into [existing] (a comma-separated `--enable-blink-features` value, or

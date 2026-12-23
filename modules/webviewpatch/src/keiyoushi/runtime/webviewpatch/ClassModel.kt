@@ -2,11 +2,8 @@ package keiyoushi.runtime.webviewpatch
 
 /**
  * The slice of a class the [CommandLineLocator] reads: its name, superclass, whether it is abstract, and its
- * DECLARED (not inherited) fields and methods. Two implementations produce it from the same shape, so the locate
- * logic is written once and runs on both:
- *  - [DexClassModel] — parsed from a WebView APK's `classes*.dex` with no Android APIs, used for the dex scan on
- *    device and, over real dex files, by the JVM tests;
- *  - a reflection-backed model (`java.lang.Class`) for the device-side final confirm.
+ * DECLARED (not inherited) fields and methods. [DexClassModel] fills it from a WebView APK's `classes*.dex` with no
+ * Android APIs, on the device and in the JVM tests.
  *
  * Type names are the dotted form `java.lang.Class.getName()` returns: `"java.util.HashMap"`, `"int"`, `"void"`,
  * `"boolean"`, `"java.lang.String"`. So a dex descriptor and a reflected type compare equal without a per-side

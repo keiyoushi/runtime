@@ -57,10 +57,12 @@ internal class NoBinderThumbSearch(private val elf: Elf) {
      * instruction straddling the back-scan can never desync the resolution (the same reasoning as
      * [ThumbModeLocator]).
      */
-    private fun stringXrefs(target: Long): List<Long> {
+    private fun stringXrefs(targets: Set<Long>): List<Long> {
+        if (targets.isEmpty()) return emptyList()
         val out = ArrayList<Long>()
         for (ai in 0 until nhw) {
-            if (resolvedVaAt(ai) == target) out.add(taddr + 2L * ai)
+            val va = resolvedVaAt(ai)
+            if (va != null && va in targets) out.add(taddr + 2L * ai)
         }
         return out
     }
@@ -111,16 +113,18 @@ internal class NoBinderThumbSearch(private val elf: Elf) {
 
     private fun compute(): NoBinderResult {
         if (nhw == 0) return NoBinderResult.noMatch("no .text")
-        val anchors = elf.findTails(NoBinderArm64Search.ANCHOR_STR)
+        val anchors = elf.findTails(NoBinderArm64Search.ANCHOR_STR).toHashSet()
         if (anchors.size != 1) return NoBinderResult.noMatch("frame-scope string copies=${anchors.size}")
-        val anchorPcs = stringXrefs(anchors[0])
+        val anchorPcs = stringXrefs(anchors)
         if (anchorPcs.size != 1) return NoBinderResult.noMatch("frame-scope xref sites=${anchorPcs.size}")
         val anchorPc = anchorPcs[0]
         val entry = entryOf(anchorPc) ?: return NoBinderResult.noMatch("no enclosing prologue for the frame-scope xref")
 
-        val nobinds = elf.findTails(NoBinderArm64Search.NOBIND_STR)
-        val inlined = nobinds.isNotEmpty() &&
-            stringXrefs(nobinds[0]).any { entryOf(it) == entry }
+        // All copies of the multi-xref "No binder" string, like the arm64 search: a tail-merged build can hold
+        // several, and the inlined BindInterface may reference any one of them, so checking only the first could
+        // read an inlined build as standalone.
+        val nobinds = elf.findTails(NoBinderArm64Search.NOBIND_STR).toHashSet()
+        val inlined = stringXrefs(nobinds).any { entryOf(it) == entry }
 
         return if (inlined) inlinedSite(anchorPc) else standaloneSite(anchorPc, entry)
     }

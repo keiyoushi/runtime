@@ -29,7 +29,7 @@ import java.io.File
  * be disabling that API, so the patch's enable would be redundant) is reported as a GitHub `::warning::` and does
  * not fail the job. The exact disable list, binder presence and the renderer `enable-blink-features` copy are
  * source-at-tag checks that are not reliable from the `.so` alone and are deliberately not implemented here (see
- * the workflow comment and work/webview-native-apis/legacy-era.md §5.3).
+ * the workflow comment).
  *
  * What it does not see: a feature whose range has an upper bound is not searched, because the check asks
  * production at `major = Int.MAX_VALUE`; that is no gap, since later versions no longer request it (currently
@@ -84,7 +84,7 @@ class FeatureNameDriftTest {
         /**
          * The `--disable-*` switches WebView appends for the APIs the patch re-enables; present in every corpus
          * build 90-158. Warn-only: a vanished switch is a weak signal (an API may no longer be disabled), never a
-         * failure. Legacy-era.md §5.3, "`--disable-*` switch names still compiled in".
+         * failure.
          */
         val DISABLE_SWITCHES = listOf(
             "disable-notifications",

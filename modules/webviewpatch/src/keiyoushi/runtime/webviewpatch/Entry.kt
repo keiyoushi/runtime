@@ -86,10 +86,21 @@ object Entry : WebViewPatches, WebViewPatchesV2 {
         val webViewAlreadyLoaded = NATIVE_WEB_APIS in requests && webViewAlreadyLoaded()
         val results = applyOrder(requests.keys)
             .associateWith { id ->
-                val version = PATCH_VERSIONS[id] ?: 0
-                val status = catalogStatus(PATCH_VERSIONS[id], requests.getValue(id))
-                    ?: applyOne(id, context, runJob, webViewAlreadyLoaded)
-                statusToResponse(status, version)
+                when (val minVersion = requests.getValue(id)) {
+                    // The request's value for this id was not a Bundle. A known id still owes a real result, so
+                    // report it "failed" with its catalog version; only an id this runtime does not know is
+                    // "unknown" (version 0).
+                    null -> when (val version = PATCH_VERSIONS[id]) {
+                        null -> statusToResponse("unknown", 0)
+                        else -> statusToResponse("failed:the request value is not a Bundle", version)
+                    }
+                    else -> {
+                        val version = PATCH_VERSIONS[id] ?: 0
+                        val status = catalogStatus(PATCH_VERSIONS[id], minVersion)
+                            ?: applyOne(id, context, runJob, webViewAlreadyLoaded)
+                        statusToResponse(status, version)
+                    }
+                }
             }
         return writeResponse(results)
     }
@@ -157,14 +168,16 @@ object Entry : WebViewPatches, WebViewPatchesV2 {
 
     private fun failedStatus(t: Throwable): String = "failed:${t.message ?: t.javaClass.simpleName}"
 
-    // Reads the request Bundle into plain (id -> minVersion) pairs. Ignores KEY_SCHEMA, any non-Bundle key and a
-    // nested Bundle with no minVersion (default 1), so an unexpected shape yields fewer requests, never a throw.
-    private fun readRequest(request: Bundle): Map<String, Int> {
-        val out = LinkedHashMap<String, Int>()
+    // Reads the request Bundle into plain (id -> minVersion) pairs. Ignores KEY_SCHEMA and reads a missing
+    // minVersion as 1. A value that is not a Bundle is a malformed entry, kept with a null minVersion (never
+    // dropped) so applyAll still owes it a result: "failed" for a known id, "unknown" for one this runtime does
+    // not know. An unexpected shape yields such entries, never a throw.
+    private fun readRequest(request: Bundle): Map<String, Int?> {
+        val out = LinkedHashMap<String, Int?>()
         for (key in request.keySet()) {
             if (key == WebViewPatchesV2.KEY_SCHEMA) continue
-            val nested = runCatching { request.getBundle(key) }.getOrNull() ?: continue
-            out[key] = nested.getInt(WebViewPatchesV2.KEY_MIN_VERSION, 1)
+            val nested = runCatching { request.getBundle(key) }.getOrNull()
+            out[key] = nested?.getInt(WebViewPatchesV2.KEY_MIN_VERSION, 1)
         }
         return out
     }

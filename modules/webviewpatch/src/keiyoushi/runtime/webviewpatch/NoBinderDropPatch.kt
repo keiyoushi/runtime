@@ -79,10 +79,22 @@ internal object NoBinderDropPatch {
     }
 
     // Computed once per classloader: whether this host supports the in-process patch at all (ART/Dalvik,
-    // readable /proc/self/maps, arm ABI). Read before any android.* class so a stub/missing API can't break
-    // the host's run. Reuses the generic PatchGuards host guard, the same signals XRW checks.
+    // readable /proc/self/maps), and that the ABI is arm. Read before any android.* class so a stub/missing API
+    // can't break the host's run. The generic PatchGuards guard is shared with XRW and also admits devices (x86 and
+    // x86_64) that only the header removal can patch; the no-binder drop patches arm frame-interface shapes only, so
+    // it adds its own arm-only gate here, BEFORE warming the provider, so an x86/x86_64 device is answered
+    // "unsupported" without mapping the WebView library.
     private val supportedHostReason: String? by lazy {
-        hostUnsupportedReason(System.getProperty("java.vm.name"), System.getProperty("os.arch"), File("/proc/self/maps").canRead())
+        val osArch = System.getProperty("os.arch")
+        hostUnsupportedReason(System.getProperty("java.vm.name"), osArch, File("/proc/self/maps").canRead())
+            ?: nonArmReason(osArch)
+    }
+
+    // Null on an arm64/arm32 host, else the unsupported detail. The detail matches the ABI [NoBinderDrop] reports
+    // once the library is mapped, so the pre-check and the mapped check read alike.
+    private fun nonArmReason(osArch: String?): String? {
+        val arch = osArch?.lowercase().orEmpty()
+        return if (arch.contains("aarch64") || arch.contains("arm")) null else "WebView ${osArch ?: "this CPU"} not covered"
     }
 
     private fun hostUnsupportedReason(): String? = try {

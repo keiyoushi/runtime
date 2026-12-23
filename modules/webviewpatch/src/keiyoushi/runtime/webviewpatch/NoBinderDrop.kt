@@ -58,8 +58,8 @@ internal interface NoBinderOps {
  * library again. The store is the app's own `filesDir` file and survives restarts; it is shared with no other
  * patch.
  *
- * Floor: standalone (~M130) and inlined (M138+) arm64 shapes only, the same era reasoning as the locator;
- * below that, or arm32, is unsupported.
+ * Floor: the standalone (~M130) and inlined (M138+) shapes only, arm64 and arm32 alike, the same era reasoning as
+ * the locator; below that is unsupported.
  */
 internal class NoBinderDrop(
     private val ops: NoBinderOps,
@@ -70,7 +70,7 @@ internal class NoBinderDrop(
     /**
      * Applies the drop once, returning an [apply]-style status string ([Entry.statusToResponse] maps it):
      * `"applied"`, `"unsupported:<detail>"` or `"failed:<detail>"`. Never writes on anything but a
-     * shape-verified, live-window-confirmed arm64/arm32 site, and never once [GiveUp] has disabled the device.
+     * shape-verified, live-window-confirmed site, and never once [GiveUp] has disabled the device.
      */
     fun apply(): String {
         // Per-device give-up FIRST, shared reasoning with the XRW patch: a device that keeps refusing the write

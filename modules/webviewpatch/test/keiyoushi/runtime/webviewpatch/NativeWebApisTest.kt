@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * The host-independent logic of the `"native-web-apis"` patch ([NativeWebApis]): which features it asks for on a
  * given WebView major, and how it merges them into any existing `--enable-blink-features` value. The reflection and
- * WebView parts are exercised on a device (see work/webview-native-apis/patch.md).
+ * WebView parts are exercised on a device.
  */
 class NativeWebApisTest {
 
@@ -117,6 +117,14 @@ class NativeWebApisTest {
     fun `status is applied on a cold process and next-renderer when WebView was already loaded`() {
         assertEquals("applied", blinkAppliedStatus(webViewAlreadyLoaded = false))
         assertEquals("applied:next-renderer", blinkAppliedStatus(webViewAlreadyLoaded = true))
+    }
+
+    @Test
+    fun `a no-match is cached only when every dex read cleanly and a class was seen`() {
+        assertTrue(noMatchIsConclusive(sawClass = true, readError = false))
+        assertFalse(noMatchIsConclusive(sawClass = false, readError = false))
+        assertFalse(noMatchIsConclusive(sawClass = true, readError = true))
+        assertFalse(noMatchIsConclusive(sawClass = false, readError = true))
     }
 
     @Test

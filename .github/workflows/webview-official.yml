@@ -6,11 +6,11 @@ name: WebView official channel check
 # fully apksigner-verified there); this job reads them with a fine-grained, Contents:Read-only token and
 # verifies each asset's SHA-256 against the manifest. It gates all three patches: XRW (the X-Requested-With
 # adder in each libwebviewchromium.so), the no-binder drop (exactly one navigator.share patch site in each
-# arm64 M130+ .so), and native-web-apis (the CommandLine class located in each APK's dex with
+# arm64 and arm32 M130+ .so), and native-web-apis (the CommandLine class located in each APK's dex with
 # SupportLibReflectionUtil still present, and every --enable-blink-features name — including WebShare — still
 # in the .so). A failure means a verified official build was fetched and a patch no longer applies to it.
-# Without the token (fork
-# PRs, or not yet configured) the job skips with a notice and passes. See CONTRIBUTING.md.
+# Without the token (fork PRs, or not yet configured) the job skips with a notice and passes. See
+# CONTRIBUTING.md.
 
 on:
   schedule:

@@ -43,8 +43,7 @@
 #   * a --enable-blink-features name gone from a .so    -> FAIL (includes WebShare). Done by gradle.
 #   * a WebView --disable-* switch gone from a .so      -> ::warning:: (weak signal), NOT a failure. By gradle.
 #   The source-at-tag drift checks (exact disable list, interface binders, the renderer enable-blink-features
-#   copy) are not reliable from the .so/dex artefacts and are left out here; see work/webview-native-apis/
-#   legacy-era.md §5.3.
+#   copy) are not reliable from the .so/dex artefacts and are left out here.
 #
 # Usage:
 #   webview-official-check.sh                       all channels, fetch + verify + run
