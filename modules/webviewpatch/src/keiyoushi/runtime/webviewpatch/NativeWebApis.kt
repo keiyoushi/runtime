@@ -153,8 +153,20 @@ internal object NativeWebApis {
      *  - [Gate.NO_BINDER]: only when the `no-binder-drop` browser-side patch is live in this process (see the class
      *    note and [NoBinderDropState]); without it a gesture-driven `navigator.share()` would kill the renderer.
      *
-     * `InstalledApp` is deliberately absent (WebView registers no binder; a call kills the renderer). `SharedWorker`
-     * is capped at 160: from 161 `AwContentBrowserClient::AllowSharedWorker` refuses every shared worker.
+     * `PeriodicBackgroundSync`, `ScrollbarColor`, `ScrollbarWidth`, `WebAppLaunchQueue`,
+     * `WebIdentityDigitalCredentials` and `WebHID` are APIs Chrome for Android ships and WebView switches off
+     * (`aw_field_trials.cc`) without providing the browser side. The interface appears to a feature-detecting page
+     * and a call fails cleanly rather than crashing the renderer: a periodic sync registration is refused by the
+     * permission check, a digital credentials request is refused by the browser process, and `WebHID` lists no
+     * devices.
+     *
+     * Left off on purpose: `PaymentApp` (WebView exposes `PaymentRequest` only when the host app calls
+     * `setPaymentRequestEnabled`, and no Chrome has payment handlers without it); `BackgroundFetch` (a `fetch()`
+     * would be accepted but never run, `BackgroundFetchDelegateProxy` returning without a delegate, so a page that
+     * used it would wait forever where today it takes another path); `InstalledApp` (WebView registers no binder, so
+     * a call kills the renderer); and `FedCm`, `WebOTP`, `DigitalGoods`, `LanguageDetectionAPI` and
+     * `TranslationAPI` (a browser-side `CHECK` for the first, a missing binding for the rest). `SharedWorker` is
+     * capped at 160: from 161 `AwContentBrowserClient::AllowSharedWorker` refuses every shared worker.
      */
     private val FEATURES = listOf(
         BlinkFeature("Notifications"),
@@ -169,6 +181,12 @@ internal object NativeWebApis {
         BlinkFeature("WebXR"),
         BlinkFeature("DevicePosture", since = 132),
         BlinkFeature("ViewportSegments", since = 138),
+        BlinkFeature("PeriodicBackgroundSync"),
+        BlinkFeature("ScrollbarColor"),
+        BlinkFeature("ScrollbarWidth"),
+        BlinkFeature("WebAppLaunchQueue", since = 140),
+        BlinkFeature("WebIdentityDigitalCredentials", since = 141),
+        BlinkFeature("WebHID", since = 158),
         BlinkFeature("SharedWorker", since = 148, until = 160, gate = Gate.MULTIPROCESS),
         BlinkFeature("FileSystem", gate = Gate.MULTIPROCESS),
         BlinkFeature("WebShare", gate = Gate.NO_BINDER),
